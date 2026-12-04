@@ -6,7 +6,6 @@
 *.pem
 *.key
 credentials.json
-ign/*
 .agents/
 # OS & editor files
 .DS_Store

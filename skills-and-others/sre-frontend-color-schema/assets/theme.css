@@ -1,0 +1,59 @@
+:root {
+  --bg: #F5FAFF;
+  --surface: #FFFFFF;
+  --surface-2: #E0F2FE;
+  --border: #BAE6FD;
+  --text: #0B2540;
+  --muted: #55708A;
+  --primary: #0369A1;
+  --primary-hover: #0284C7;
+  --accent: #0EA5E9;
+  --focus: #38BDF8;
+
+  --sev1: #DC2626;  --sev1-bg: #FEE2E2;
+  --sev2: #EA580C;  --sev2-bg: #FFEDD5;
+  --sev3: #0284C7;  --sev3-bg: #E0F2FE;
+  --unknown: #7C3AED; --unknown-bg: #EDE9FE;
+  --ok: #16A34A;    --ok-bg: #DCFCE7;
+  --hold: #D97706;  --hold-bg: #FEF3C7;
+  --refused: #B91C1C; --refused-bg: #FEE2E2;
+  --ai: #4F46E5;    --ai-bg: #E0E7FF;
+  --degraded: #475569; --degraded-bg: #E2E8F0;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #071A2B; --surface: #0C2740; --surface-2: #123556; --border: #1B3D5E;
+    --text: #E6F2FF; --muted: #8FB0CC;
+    --primary: #38BDF8; --primary-hover: #7DD3FC; --accent: #38BDF8; --focus: #7DD3FC;
+    --sev1-bg: #3B1218; --sev2-bg: #3A1D0B; --sev3-bg: #0C3250;
+    --unknown-bg: #2A1D52; --ok-bg: #0F3320; --hold-bg: #3A2A07;
+    --refused-bg: #3B1218; --ai-bg: #23265A; --degraded-bg: #1E2D3F;
+  }
+}
+
+:root[data-theme="dark"] {
+  --bg: #071A2B; --surface: #0C2740; --surface-2: #123556; --border: #1B3D5E;
+  --text: #E6F2FF; --muted: #8FB0CC;
+  --primary: #38BDF8; --primary-hover: #7DD3FC; --accent: #38BDF8; --focus: #7DD3FC;
+  --sev1-bg: #3B1218; --sev2-bg: #3A1D0B; --sev3-bg: #0C3250;
+  --unknown-bg: #2A1D52; --ok-bg: #0F3320; --hold-bg: #3A2A07;
+  --refused-bg: #3B1218; --ai-bg: #23265A; --degraded-bg: #1E2D3F;
+}
+
+body { background: var(--bg); color: var(--text); }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
+.card > header { background: var(--surface-2); padding: 8px 14px; font-weight: 600; }
+.btn-primary { background: var(--primary); color: #fff; border-radius: 8px; padding: 8px 14px; }
+.btn-primary:hover { background: var(--primary-hover); }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.badge { display: inline-flex; gap: 6px; align-items: center; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+.badge.sev1 { color: var(--sev1); background: var(--sev1-bg); }
+.badge.sev2 { color: var(--sev2); background: var(--sev2-bg); }
+.badge.sev3 { color: var(--sev3); background: var(--sev3-bg); }
+.badge.unknown { color: var(--unknown); background: var(--unknown-bg); }
+.badge.ok { color: var(--ok); background: var(--ok-bg); }
+.badge.hold { color: var(--hold); background: var(--hold-bg); }
+.badge.refused { color: var(--refused); background: var(--refused-bg); }
+.badge.ai { color: var(--ai); background: var(--ai-bg); }
+.badge.degraded { color: var(--degraded); background: var(--degraded-bg); }
