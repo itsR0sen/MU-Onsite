@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CHA-BAGAN OPS AI · Incident Commander (Sections 1–16)</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-badge">CB</div>
+      <div>
+        <h1>CHA-BAGAN OPS AI</h1>
+        <p>Kolapata Pay · Service Mesh Incident Commander (Sections 1–16 · R1–R6 + AI + 14A–14D)</p>
+      </div>
+    </div>
+    <div class="topbar-controls">
+      <div id="health-pill" class="pill pill-green">Platform: HEALTHY</div>
+      <label class="role-label">
+        Active Role:
+        <select id="role-select"></select>
+      </label>
+      <button id="btn-reset" class="btn btn-ghost" title="Clear demo incidents and reset config">Reset Demo</button>
+    </div>
+  </header>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <main class="layout">
+    <aside class="sidebar">
+      <section class="panel">
+        <h2>1. Replay Scenarios (A–H)</h2>
+        <p class="muted">Replay official Appendix A fixtures through R1–R4 + Section 7 AI.</p>
+        <label class="checkbox-group" style="margin-bottom:8px;">
+          <span><input id="chk-corrected" type="checkbox" /> Use Section 17 Corrected Fixtures</span>
+        </label>
+        <div id="scenario-list" class="scenario-grid"></div>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-top:8px;">
+          <button id="btn-insufficient" class="btn btn-outline">Test R2 Decline</button>
+          <button id="btn-ai-outage" class="btn btn-outline">Test AI Outage</button>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>2. Live SLO & Exclusions (R1)</h2>
+        <p class="muted">Change config and recompute on stored data without re-ingesting.</p>
+        <div class="form-row">
+          <label>Objective (payments-api)
+            <input id="cfg-objective" type="number" step="0.001" min="0.5" max="0.9999" value="0.999" />
+          </label>
+          <label>Window (days)
+            <input id="cfg-window" type="number" min="1" max="365" value="30" />
+          </label>
+        </div>
+        <div class="checkbox-group">
+          <label><input id="excl-canary" type="checkbox" checked /> Exclude active canary route</label>
+          <label><input id="excl-mesh" type="checkbox" checked /> Exclude mesh rate-limiter (429)</label>
+          <label><input id="excl-retry" type="checkbox" checked /> Exclude retried attempts</label>
+        </div>
+        <button id="btn-save-slo" class="btn btn-primary full-width">Apply & Recompute R1</button>
+      </section>
+
+      <section class="panel">
+        <h2>3. Incidents (<span id="inc-count">0</span>)</h2>
+        <div id="incident-list" class="incident-list"></div>
+      </section>
+    </aside>
+
+    <section class="workspace-wrap">
+      <nav class="tabbar">
+        <button class="tab-btn active" data-tab="incident" onclick="switchTab('incident')">Incident Commander (R1–R6 + AI)</button>
+        <button class="tab-btn" data-tab="observability" onclick="switchTab('observability')">Live Observability & Resilience (14A–14C)</button>
+        <button class="tab-btn" data-tab="rephrase" onclick="switchTab('rephrase')">AI Rephrase Lab (Section 7 / 13)</button>
+      </nav>
+
+      <div id="tab-incident" class="workspace">
+        <div class="empty-state">
+          <h2>Select or Replay a Scenario</h2>
+          <p>Click any baseline scenario (A–H) on the left to run <strong>Observe → Attribute (+AI) → Decide → Remediate → Verify</strong> and inspect exclusions, evidence links, operator corrections, RBAC, safety gates, and BST audit trail.</p>
+        </div>
+      </div>
+
+      <div id="tab-observability" class="workspace hidden"></div>
+
+      <div id="tab-rephrase" class="workspace hidden">
+        <div class="card">
+          <div class="card-header">
+            <h3>AI Content-Driven Rephrase Test (Section 7 & Section 13 Check #5)</h3>
+            <span class="pill pill-blue">No Hard-Coded IDs</span>
+          </div>
+          <p class="muted">Edit or rephrase the proxy log description and commit message below to verify that the AI semantic analyzer and intent reasoner respond dynamically to wording.</p>
+          <div class="form-col">
+            <label>Proxy Log / Fault Description
+              <textarea id="rephrase-log" rows="3">upstream connect error or disconnect/reset before headers. reset reason: overflow on ledger-service connection pool</textarea>
+            </label>
+            <label>Commit Message
+              <input id="rephrase-commit" type="text" value="hotfix: cap ledger upstream connections during freeze" />
+            </label>
+            <div>
+              <button class="btn btn-primary" onclick="runRephraseTest()">Run Semantic AI Analysis</button>
+              <button class="btn btn-outline" onclick="loadRephrasePreset('timeout')">Preset: Timeout 504</button>
+              <button class="btn btn-outline" onclick="loadRephrasePreset('emergency')">Preset: EMERGENCY Commit</button>
+              <button class="btn btn-outline" onclick="loadRephrasePreset('ratelimit')">Preset: Rate Limit 429</button>
+            </div>
+          </div>
+          <div id="rephrase-output" class="code-box" style="margin-top:12px;">Click "Run Semantic AI Analysis" to inspect output...</div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

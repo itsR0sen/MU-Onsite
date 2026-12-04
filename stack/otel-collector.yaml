@@ -1,0 +1,118 @@
+# CHA-BAGAN OPS AI — OpenTelemetry Collector pipeline (Part II, R7)
+# Receives OTLP (gRPC/HTTP) and Prometheus scrapes; normalizes resources and
+# semantic conventions; tail-samples retaining 100% of error & slow traces;
+# protects memory with memory_limiter and batches exports to Tempo, Loki, and Prometheus.
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+  prometheus:
+    config:
+      scrape_configs:
+        - job_name: otel-collector-internal
+          scrape_interval: 15s
+          static_configs:
+            - targets: ["127.0.0.1:8888"]
+        - job_name: chabagan-platform-api
+          scrape_interval: 15s
+          metrics_path: /metrics
+          static_configs:
+            - targets: ["host.docker.internal:8001", "host.docker.internal:8002"]
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 512
+    spike_limit_mib: 128
+
+  resource:
+    attributes:
+      - key: deployment.environment
+        value: cha-bagan-ops-local
+        action: upsert
+      - key: service.namespace
+        value: kolapata-pay
+        action: upsert
+
+  # Anti-Corruption Layer at Collector pipeline level:
+  # Normalize legacy Envoy/SDK semantic conventions into stable OTel attributes.
+  transform:
+    trace_statements:
+      - context: span
+        statements:
+          - set(attributes["http.response.status_code"], attributes["http.status_code"]) where attributes["http.response.status_code"] == nil and attributes["http.status_code"] != nil
+          - set(attributes["http.request.method"], attributes["http.method"]) where attributes["http.request.method"] == nil and attributes["http.method"] != nil
+          - set(attributes["server.address"], attributes["net.peer.name"]) where attributes["server.address"] == nil and attributes["net.peer.name"] != nil
+    log_statements:
+      - context: log
+        statements:
+          - set(resource.attributes["service.name"], attributes["Service_Name"]) where resource.attributes["service.name"] == nil and attributes["Service_Name"] != nil
+          - set(attributes["service.name"], attributes["Service_Name"]) where attributes["service.name"] == nil and attributes["Service_Name"] != nil
+
+  tail_sampling:
+    decision_wait: 10s
+    num_traces: 50000
+    expected_new_traces_per_sec: 500
+    policies:
+      - name: keep-errors
+        type: status_code
+        status_code:
+          status_codes: [ERROR]
+      - name: keep-http-5xx
+        type: numeric_attribute
+        numeric_attribute:
+          key: http.response.status_code
+          min_value: 500
+          max_value: 599
+      - name: keep-slow-traces
+        type: latency
+        latency:
+          threshold_ms: 500
+      - name: sample-healthy-rest
+        type: probabilistic
+        probabilistic:
+          sampling_percentage: 10
+
+  batch:
+    send_batch_size: 1024
+    send_batch_max_size: 2048
+    timeout: 5s
+
+exporters:
+  otlp/tempo:
+    endpoint: tempo:4317
+    tls:
+      insecure: true
+  otlphttp/loki:
+    endpoint: http://loki:3100/otlp
+  prometheus:
+    endpoint: 0.0.0.0:8889
+    enable_open_metrics: true
+  debug:
+    verbosity: basic
+
+service:
+  extensions: [health_check]
+  telemetry:
+    metrics:
+      address: 0.0.0.0:8888
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, resource, transform, tail_sampling, batch]
+      exporters: [otlp/tempo, debug]
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, resource, transform, batch]
+      exporters: [otlphttp/loki]
+    metrics:
+      receivers: [otlp, prometheus]
+      processors: [memory_limiter, resource, batch]
+      exporters: [prometheus]

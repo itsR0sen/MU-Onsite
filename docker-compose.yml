@@ -1,0 +1,129 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-chabagan}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-chabagan}
+      POSTGRES_DB: ${POSTGRES_DB:-chabagan}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-chabagan} -d ${POSTGRES_DB:-chabagan}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  migrate:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.api
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-chabagan}:${POSTGRES_PASSWORD:-chabagan}@postgres:5432/${POSTGRES_DB:-chabagan}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  api-1:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.api
+    environment:
+      INSTANCE_ID: api-1
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-chabagan}:${POSTGRES_PASSWORD:-chabagan}@postgres:5432/${POSTGRES_DB:-chabagan}
+      TELEMETRY_ADAPTER: ${TELEMETRY_ADAPTER:-fixture}
+      PROMETHEUS_URL: ${PROMETHEUS_URL:-http://host.docker.internal:9090}
+      LOKI_URL: ${LOKI_URL:-http://host.docker.internal:3100}
+      TEMPO_URL: ${TEMPO_URL:-http://host.docker.internal:3200}
+      OTEL_COLLECTOR_HEALTH_URL: ${OTEL_COLLECTOR_HEALTH_URL:-http://host.docker.internal:13133}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://host.docker.internal:4318/v1/traces}
+      REASONING_ADAPTER: ${REASONING_ADAPTER:-rules}
+      REMEDIATION_ADAPTER: ${REMEDIATION_ADAPTER:-git_pr}
+      LLM_PROVIDER: ${LLM_PROVIDER:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      OLLAMA_ENDPOINT: ${OLLAMA_ENDPOINT:-http://host.docker.internal:11434}
+    volumes:
+      - ./fixtures:/app/fixtures:ro
+      - ./config:/app/config:ro
+    ports:
+      - "8001:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  api-2:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.api
+    environment:
+      INSTANCE_ID: api-2
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-chabagan}:${POSTGRES_PASSWORD:-chabagan}@postgres:5432/${POSTGRES_DB:-chabagan}
+      TELEMETRY_ADAPTER: ${TELEMETRY_ADAPTER:-fixture}
+      PROMETHEUS_URL: ${PROMETHEUS_URL:-http://host.docker.internal:9090}
+      LOKI_URL: ${LOKI_URL:-http://host.docker.internal:3100}
+      TEMPO_URL: ${TEMPO_URL:-http://host.docker.internal:3200}
+      OTEL_COLLECTOR_HEALTH_URL: ${OTEL_COLLECTOR_HEALTH_URL:-http://host.docker.internal:13133}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://host.docker.internal:4318/v1/traces}
+      REASONING_ADAPTER: ${REASONING_ADAPTER:-rules}
+      REMEDIATION_ADAPTER: ${REMEDIATION_ADAPTER:-git_pr}
+      LLM_PROVIDER: ${LLM_PROVIDER:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      OLLAMA_ENDPOINT: ${OLLAMA_ENDPOINT:-http://host.docker.internal:11434}
+    volumes:
+      - ./fixtures:/app/fixtures:ro
+      - ./config:/app/config:ro
+    ports:
+      - "8002:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  worker:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.api
+    command: ["python", "-m", "chabagan.worker_main"]
+    environment:
+      WORKER_ID: worker-1
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-chabagan}:${POSTGRES_PASSWORD:-chabagan}@postgres:5432/${POSTGRES_DB:-chabagan}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://host.docker.internal:4318/v1/traces}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  lb:
+    image: nginx:1.27.2-alpine
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./docker/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - api-1
+      - api-2
+
+  frontend:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.frontend
+    environment:
+      VITE_API_TARGET: http://lb:8080
+    ports:
+      - "5173:5173"
+    depends_on:
+      - lb
+
+volumes:
+  pg-data: {}

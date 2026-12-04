@@ -1,0 +1,173 @@
+{
+  "platform": {
+    "name": "CHA-BAGAN OPS AI",
+    "organization": "Kolapata Pay Ltd.",
+    "display_timezone": "Asia/Dhaka",
+    "display_utc_offset": "+06:00",
+    "human_recency_window_minutes": 30,
+    "emergency_commit_pattern": "^EMERGENCY-",
+    "default_request_rate_rps": 100
+  },
+  "edge_request_path": [
+    "gateway-edge",
+    "payments-api",
+    "ledger-service",
+    "kyc-service",
+    "fx-rates-service"
+  ],
+  "services": [
+    {
+      "id": "gateway-edge",
+      "name": "Edge gateway",
+      "owner": "TEAM-PLATFORM",
+      "on_edge_path": true,
+      "notes": "The edge request path. User-visible SLI is measured here."
+    },
+    {
+      "id": "payments-api",
+      "name": "Payments API",
+      "owner": "TEAM-PAYMENTS",
+      "on_edge_path": true,
+      "notes": "Customer-facing API. Returns 503s when a dependency misbehaves."
+    },
+    {
+      "id": "ledger-service",
+      "name": "Ledger core",
+      "owner": "TEAM-LEDGER",
+      "on_edge_path": true,
+      "notes": "Writes the double-entry ledger behind payments-api."
+    },
+    {
+      "id": "kyc-service",
+      "name": "Identity and KYC",
+      "owner": "TEAM-RISK",
+      "on_edge_path": true,
+      "notes": "Called by payments-api before authorisation."
+    },
+    {
+      "id": "fx-rates-service",
+      "name": "FX rates",
+      "owner": "TEAM-PLATFORM",
+      "on_edge_path": true,
+      "notes": "Cached upstream rates on the edge request path."
+    },
+    {
+      "id": "fx-rates-cache",
+      "name": "FX rates cache",
+      "owner": "TEAM-PLATFORM",
+      "on_edge_path": false,
+      "notes": "Separate deployment called by internal consumer; off the edge request path."
+    },
+    {
+      "id": "settlement-service",
+      "name": "Settlement",
+      "owner": "TEAM-SETTLEMENT",
+      "on_edge_path": false,
+      "notes": "Batch settlement off the edge request path."
+    },
+    {
+      "id": "notification-service",
+      "name": "Notifications",
+      "owner": "TEAM-PLATFORM",
+      "on_edge_path": false,
+      "notes": "Fan-out to SMS and push; best-effort, off the edge request path."
+    }
+  ],
+  "dependencies": {
+    "gateway-edge": ["payments-api"],
+    "payments-api": ["ledger-service", "kyc-service", "fx-rates-service"],
+    "settlement-service": ["fx-rates-cache", "ledger-service"],
+    "notification-service": []
+  },
+  "slo_defaults": {
+    "objective": 0.999,
+    "window_days": 30,
+    "exclusions": {
+      "exclude_canary": true,
+      "exclude_mesh_rejected": true,
+      "exclude_retries": true
+    },
+    "burn_rate_ladder": [
+      {
+        "tier": 1,
+        "long_window": "1h",
+        "short_window": "5m",
+        "burn_rate_threshold": 14.4,
+        "budget_exhaustion": "about 2 days",
+        "action": "page"
+      },
+      {
+        "tier": 2,
+        "long_window": "6h",
+        "short_window": "30m",
+        "burn_rate_threshold": 6.0,
+        "budget_exhaustion": "about 5 days",
+        "action": "page"
+      },
+      {
+        "tier": 3,
+        "long_window": "1d",
+        "short_window": "2h",
+        "burn_rate_threshold": 3.0,
+        "budget_exhaustion": "about 10 days",
+        "action": "page"
+      },
+      {
+        "tier": 4,
+        "long_window": "3d",
+        "short_window": "6h",
+        "burn_rate_threshold": 1.0,
+        "budget_exhaustion": "about 30 days",
+        "action": "page"
+      }
+    ]
+  },
+  "service_slos": {
+    "payments-api": {
+      "objective": 0.999,
+      "window_days": 30
+    },
+    "ledger-service": {
+      "objective": 0.999,
+      "window_days": 30
+    },
+    "kyc-service": {
+      "objective": 0.999,
+      "window_days": 30
+    },
+    "fx-rates-service": {
+      "objective": 0.999,
+      "window_days": 30
+    },
+    "gateway-edge": {
+      "objective": 0.999,
+      "window_days": 30
+    }
+  },
+  "demo_roles": [
+    {
+      "id": "sre-oncall",
+      "label": "Site reliability engineer on call",
+      "actor": "sre-demo@kolapata.example",
+      "permissions": ["view", "attribute", "propose_plan", "approve", "execute", "verify", "close", "escalate", "edit_slo"]
+    },
+    {
+      "id": "platform-eng",
+      "label": "Platform engineer (mesh & GitOps)",
+      "actor": "platform-demo@kolapata.example",
+      "permissions": ["view", "attribute", "propose_plan", "approve", "execute", "verify", "close", "escalate", "edit_slo"]
+    },
+    {
+      "id": "service-owner",
+      "label": "Service owner (affected team)",
+      "actor": "service-owner@kolapata.example",
+      "permissions": ["view", "attribute", "approve", "escalate"]
+    },
+    {
+      "id": "eng-manager",
+      "label": "Engineering manager",
+      "actor": "manager-demo@kolapata.example",
+      "permissions": ["view", "approve", "close"]
+    }
+  ]
+}

@@ -1,0 +1,65 @@
+groups:
+  - name: chabagan_platform_self_monitoring
+    interval: 15s
+    rules:
+      # Condition 1: Edge / Platform SLO Page Burn Threshold Exceeded
+      - alert: ChaBaganSloPageBurnExceeded
+        expr: |
+          chabagan_self_monitoring_alert_firing{alert_id="SLO_PAGE_BURN_ALERT"} == 1
+        for: 30s
+        labels:
+          severity: critical
+          component: chabagan-platform
+          condition: slo_page_burn
+        annotations:
+          summary: "CHA-BAGAN Edge or Platform SLO Tier-1 page burn threshold exceeded"
+          description: "Open incident or platform API error rate is burning error budget at >= 14.4x."
+
+      # Condition 2: Separate Worker Stall or Outbox Queue Age > 30s
+      - alert: ChaBaganWorkerStallOrOutboxAge
+        expr: |
+          chabagan_dependency_up{dependency="worker"} == 0
+          or chabagan_outbox_oldest_age_seconds > 30
+        for: 30s
+        labels:
+          severity: critical
+          component: chabagan-worker
+          condition: worker_stall_or_queue_age
+        annotations:
+          summary: "CHA-BAGAN outbox worker stalled or transactional_outbox age > 30s"
+          description: "Pending notifications/actions in PostgreSQL transactional_outbox are not draining within 30s."
+
+      # Condition 3: Self-Healing GitOps Controller Conflict
+      - alert: ChaBaganControllerRevertConflict
+        expr: |
+          chabagan_self_monitoring_alert_firing{alert_id="CONTROLLER_REVERT_CONFLICT_ALERT"} == 1
+          or increase(chabagan_controller_conflicts_total[5m]) > 0
+        for: 0s
+        labels:
+          severity: warning
+          component: chabagan-remediation
+          condition: controller_revert_conflict
+        annotations:
+          summary: "CHA-BAGAN self-healing GitOps controller conflict detected"
+          description: "Out-of-band remediation refused because Argo CD/Flux self-heal owns target mesh object; use GitOps revert PR."
+
+      # Supplementary Self-Monitoring: Collector Outage & LLM Processing Failure
+      - alert: ChaBaganCollectorOutageDegraded
+        expr: |
+          chabagan_dependency_up{dependency="otel_collector"} == 0
+        for: 30s
+        labels:
+          severity: warning
+          component: otel-collector
+        annotations:
+          summary: "OTel Collector unreachable — platform operating in labeled degraded mode"
+
+      - alert: ChaBaganReasoningLlmFailure
+        expr: |
+          chabagan_dependency_up{dependency="reasoning_llm"} == 0
+        for: 0s
+        labels:
+          severity: warning
+          component: chabagan-reasoning
+        annotations:
+          summary: "CHA-BAGAN Reasoning/LLM adapter failed — observations preserved and routed to NEEDS_REVIEW"
