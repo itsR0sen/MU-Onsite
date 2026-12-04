@@ -1,0 +1,25 @@
+{
+  "name": "pulseops-backend",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "npm run test:arch && npm run test:unit && npm run test:integration && npm run test:system",
+    "test:unit": "node --test tests/unit/*.test.js",
+    "test:integration": "node --test tests/integration/*.test.js",
+    "test:system": "node --test tests/system/*.test.js",
+    "test:arch": "node --test tests/unit/architecture.test.js",
+    "test:fixtures": "python3 tools/check_fixtures.py && python3 tests/check_cases.py",
+    "start:api": "node api/server.js",
+    "start:worker": "node worker/main.js"
+  },
+  "dependencies": {
+    "ajv": "^8.17.1",
+    "express": "^4.21.2",
+    "js-yaml": "^4.1.0",
+    "pg": "^8.13.1"
+  },
+  "devDependencies": {
+    "supertest": "^7.0.0"
+  }
+}

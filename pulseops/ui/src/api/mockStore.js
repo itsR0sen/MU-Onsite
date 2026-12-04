@@ -29,10 +29,15 @@ export const SCENARIO_OPTIONS = [
   { id: "Q", group: "Part II (I-Q)", label: "Q — Prompt injection in commit + proxy log" },
   { id: "R", group: "Agentic (R)", label: "R — Faulty LLM outputs (5 guardrails triggered)" },
   { id: "variant:latency-queueing", group: "Variants", label: "Variant — latency-queueing (p99 before 503)" },
+  { id: "variant:stats-missing", group: "Variants", label: "Variant — stats-missing (pending_overflow absent)" },
   { id: "variant:http2", group: "Variants", label: "Variant — http2 (http2MaxRequests active_overflow)" },
   { id: "variant:ambient-waypoint", group: "Variants", label: "Variant — ambient-waypoint (shared waypoint)" },
+  { id: "variant:outlier-partial", group: "Variants", label: "Variant — outlier-partial (3/8 hosts ejected)" },
+  { id: "variant:outlier-full", group: "Variants", label: "Variant — outlier-full (8/8 hosts ejected, 503 UH)" },
+  { id: "variant:gitops-revert-conflict", group: "Variants", label: "Variant — gitops-revert-conflict (field-level patch)" },
   { id: "variant:gitops-sync-window", group: "Variants", label: "Variant — gitops-sync-window (deny window active)" },
   { id: "variant:gitops-flux-slow", group: "Variants", label: "Variant — gitops-flux-slow (10m silent window)" },
+  { id: "variant:authorship-ambiguity", group: "Variants", label: "Variant — authorship-ambiguity (kubectl edit)" },
 ];
 
 const SERVICES_DATA = [
@@ -951,6 +956,38 @@ function buildScenarioFixture(scenarioId, readingMode = "corrected") {
       title: "Variant: gitops-flux-slow (Flux 10m interval silent regression warning)",
       status: "ESCALATED",
       fluxWarning: "Flux Kustomization sync interval = 10m: out-of-band fix appears to work, then silently reverts up to 10 minutes later.",
+    },
+    "variant:stats-missing": {
+      base: "A",
+      title: "Variant: stats-missing (proxyStatsMatcher omits pending_overflow)",
+      joinGaps: ["proxyStatsMatcher omits envoy_cluster_upstream_rq_pending_overflow; falling back to upstream_cx_overflow + UO flags"],
+    },
+    "variant:outlier-partial": {
+      base: "E",
+      title: "Variant: outlier-partial (3/8 hosts ejected, elevated latency only)",
+      field: "trafficPolicy.outlierDetection.consecutive5xxErrors",
+      previousValue: "5",
+      currentValue: "1",
+    },
+    "variant:outlier-full": {
+      base: "H",
+      title: "Variant: outlier-full (8/8 hosts ejected, 503 UH)",
+      field: "trafficPolicy.outlierDetection.maxEjectionPercent",
+      previousValue: "50",
+      currentValue: "100",
+    },
+    "variant:gitops-revert-conflict": {
+      base: "G",
+      title: "Variant: gitops-revert-conflict (later EMERGENCY- CHG-2207 preserved by field-level patch)",
+      status: "AWAITING_APPROVAL",
+      selfHealConflict: false,
+    },
+    "variant:authorship-ambiguity": {
+      base: "K",
+      title: "Variant: authorship-ambiguity (bot/squash/unsigned + kubectl edit in k8s_audit)",
+      field: "trafficPolicy.connectionPool.tcp.maxConnections",
+      previousValue: "200",
+      currentValue: "20",
     },
   };
 

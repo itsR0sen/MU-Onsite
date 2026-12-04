@@ -1,0 +1,132 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import yaml from "js-yaml";
+import { assertPortContract, createSystemClock } from "../ports/index.js";
+import { DEFAULT_AGENT_CONFIG, DEFAULT_SLO_CONFIG, normalizeSloConfig } from "../core/config.js";
+import { createMemoryStore } from "../adapters/memoryStore.js";
+import { createPgStore } from "../adapters/pgStore.js";
+import { createReasoningRulesAdapter } from "../adapters/reasoningRules.js";
+import { createReasoningLlmAdapter } from "../adapters/reasoningLlm.js";
+import { createReasoningFaultAdapter } from "../adapters/reasoningFault.js";
+import { createRemediationSimAdapter } from "../adapters/remediationSim.js";
+import { createRemediationGitAdapter } from "../adapters/remediationGit.js";
+import { createNotificationAdapter } from "../adapters/notification.js";
+import { createQueryBudget } from "../adapters/queryBudget.js";
+import { createLivePrometheusAdapter } from "../adapters/livePrometheus.js";
+import { createLiveLokiAdapter } from "../adapters/liveLoki.js";
+import { createLiveTempoAdapter } from "../adapters/liveTempo.js";
+import { createSelfTelemetry } from "../adapters/selfTelemetry.js";
+import { createToolRegistry } from "../agent/toolRegistry.js";
+import { createIncidentService } from "./incidentService.js";
+import { runWorkerTick } from "../worker/main.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const CONFIG_DIR = path.resolve(__dirname, "../config");
+
+function loadYamlWithFallback(primaryName, exampleName, defaults) {
+  for (const fname of [primaryName, exampleName]) {
+    const p = path.join(CONFIG_DIR, fname);
+    if (fs.existsSync(p)) {
+      return yaml.load(fs.readFileSync(p, "utf8")) || defaults;
+    }
+  }
+  return defaults;
+}
+
+/**
+ * Hexagonal Composition Root: wires concrete adapters from config/env ONLY,
+ * validates every port contract, and constructs the driving IncidentCommand service.
+ */
+export function createContainer(overrides = {}) {
+  const rawSlo = loadYamlWithFallback("slo.yaml", "slo.example.yaml", DEFAULT_SLO_CONFIG);
+  const rawAgent = loadYamlWithFallback("agent.yaml", "agent.example.yaml", DEFAULT_AGENT_CONFIG);
+  const sloConfig = normalizeSloConfig(rawSlo);
+  const agentConfig = {
+    ...DEFAULT_AGENT_CONFIG,
+    ...rawAgent,
+    budgets: {
+      maxAgentSteps: rawAgent.budgets?.max_agent_steps ?? DEFAULT_AGENT_CONFIG.budgets.maxAgentSteps,
+      maxToolCalls: rawAgent.budgets?.max_tool_calls ?? DEFAULT_AGENT_CONFIG.budgets.maxToolCalls,
+      maxTokens: rawAgent.budgets?.max_tokens ?? DEFAULT_AGENT_CONFIG.budgets.maxTokens,
+      maxWallClockSeconds: rawAgent.budgets?.max_wall_clock_seconds ?? DEFAULT_AGENT_CONFIG.budgets.maxWallClockSeconds,
+      maxIdenticalPlans: rawAgent.budgets?.max_identical_plans ?? DEFAULT_AGENT_CONFIG.budgets.maxIdenticalPlans,
+      maxActionsPerHour: rawAgent.budgets?.max_actions_per_hour ?? DEFAULT_AGENT_CONFIG.budgets.maxActionsPerHour,
+    },
+  };
+
+  const dbUrl = overrides.databaseUrl ?? process.env.DATABASE_URL ?? "";
+  const store =
+    overrides.store ||
+    (dbUrl.startsWith("postgres") ? createPgStore({ connectionString: dbUrl }) : createMemoryStore());
+  assertPortContract("AuditStore", store);
+
+  const reasoningMode = overrides.reasoningAdapter || process.env.REASONING_ADAPTER || rawAgent.reasoning?.adapter || "rules";
+  const reasoning =
+    overrides.reasoning ||
+    (reasoningMode === "llm"
+      ? createReasoningLlmAdapter({
+          provider: process.env.LLM_PROVIDER || rawAgent.reasoning?.llm?.provider,
+          model: process.env.LLM_MODEL || rawAgent.reasoning?.llm?.model,
+          endpoint: process.env.LLM_ENDPOINT || rawAgent.reasoning?.llm?.endpoint,
+        })
+      : reasoningMode === "fault"
+      ? createReasoningFaultAdapter()
+      : createReasoningRulesAdapter());
+  assertPortContract("ReasoningPort", reasoning);
+
+  const remMode = overrides.remediationAdapter || process.env.REMEDIATION_ADAPTER || "sim";
+  const remediation =
+    overrides.remediation ||
+    (remMode === "git" ? createRemediationGitAdapter() : createRemediationSimAdapter());
+  assertPortContract("RemediationPort", remediation);
+
+  const clock = overrides.clock || createSystemClock();
+  assertPortContract("Clock", clock);
+
+  const notification = overrides.notification || createNotificationAdapter({ store, clock });
+  assertPortContract("NotificationPort", notification);
+
+  const toolRegistry = createToolRegistry(agentConfig);
+  const instanceId = overrides.instanceId || process.env.INSTANCE_ID || "api-1";
+  const queryBudget = overrides.queryBudget || createQueryBudget({ maxQueriesPerCycle: 20 });
+  const selfTelemetry = overrides.selfTelemetry || createSelfTelemetry({ instanceId });
+
+  const telemetryMode = overrides.telemetryAdapter || process.env.TELEMETRY_ADAPTER || "fixture";
+  const liveTelemetry =
+    telemetryMode === "live"
+      ? {
+          metrics: assertPortContract("MetricsQuery", createLivePrometheusAdapter({ queryBudget })),
+          logs: assertPortContract("LogQuery", createLiveLokiAdapter({ queryBudget })),
+          traces: assertPortContract("TraceQuery", createLiveTempoAdapter({ queryBudget })),
+        }
+      : null;
+
+  const container = {
+    store,
+    reasoning,
+    remediation,
+    notification,
+    clock,
+    toolRegistry,
+    queryBudget,
+    selfTelemetry,
+    telemetryMode,
+    liveTelemetry,
+    sloConfig,
+    agentConfig,
+    instanceId,
+  };
+
+  const processOutboxTick = () => runWorkerTick(container);
+
+  const incidentService = createIncidentService({
+    ...container,
+    dispatchMode: overrides.dispatchMode ?? (process.env.OUTBOX_ASYNC === "true" ? "async" : "inline"),
+    processOutboxTick,
+  });
+  assertPortContract("IncidentCommand", incidentService);
+
+  container.incidentService = incidentService;
+  return container;
+}
