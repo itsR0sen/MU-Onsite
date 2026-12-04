@@ -10,6 +10,7 @@ import ValidationReport from "../components/evidence/ValidationReport.jsx";
 import EvidenceFileList from "../components/evidence/EvidenceFileList.jsx";
 import EvidencePreview from "../components/evidence/EvidencePreview.jsx";
 import { formatBytes } from "../components/evidence/FormatDetector.jsx";
+import EvaluationProgress from "../components/evaluation/EvaluationProgress.jsx";
 import { formatBst } from "../utils/time.js";
 
 /**
@@ -36,7 +37,10 @@ export default function EvaluationPage() {
     setMockProfile,
     profiles,
     startEvaluation,
+    currentRunId,
+    progress,
     currentResult,
+    viewCurrentResults,
     historyRuns,
     openResultRun,
   } = useEvaluation();
@@ -329,17 +333,14 @@ export default function EvaluationPage() {
       )}
 
       {flowStep === "evaluating" && (
-        <section className="card p-6 space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <h1 className="text-lg font-semibold" style={{ color: "var(--text-primary)" }}>
-              Mock evaluation running
-            </h1>
-            <DemoBadge label="Mock evaluation — not processed by the PulseOps backend" />
-          </div>
-          <p className="text-sm" style={{ color: "var(--text-secondary)" }}>
-            8-stage pipeline view attaches here in Phase 4.
-          </p>
-        </section>
+        <EvaluationProgress
+          runId={currentRunId}
+          progress={progress}
+          hasResult={Boolean(currentResult)}
+          onViewResults={viewCurrentResults}
+          onRunProfile={(profileKey) => startEvaluation(profileKey)}
+          onBackToReview={() => setFlowStep("review")}
+        />
       )}
     </div>
   );
