@@ -1,0 +1,232 @@
+import React, { useState } from "react";
+import {
+  Activity,
+  AlertTriangle,
+  Bell,
+  BookOpen,
+  FileText,
+  HeartPulse,
+  Server,
+} from "lucide-react";
+import { formatBst } from "../utils/time.js";
+
+export default function PlatformHealthTab({ metaHealth, selectedIncident, onLoadPir }) {
+  const [pirMarkdown, setPirMarkdown] = useState(null);
+
+  if (!metaHealth) {
+    return (
+      <div className="card p-6 text-sm text-[#334155]">
+        Loading platform self-observability telemetry...
+      </div>
+    );
+  }
+
+  const handleGeneratePir = async () => {
+    if (!selectedIncident) return;
+    const md = await onLoadPir(selectedIncident.id);
+    setPirMarkdown(md);
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="card">
+        <header className="card-header flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-base font-semibold text-brand-800 flex items-center gap-2">
+            <HeartPulse className="h-4 w-4 text-brand-700" />
+            Platform Self-Observability &amp; High Availability (R13, R17)
+          </h2>
+          <span className="text-sm text-[#0B2540] tabular-nums flex items-center gap-2">
+            Dead-Man’s Switch:
+            <span className={metaHealth.deadMansSwitch?.healthy ? "badge ok" : "badge sev1"}>
+              {metaHealth.deadMansSwitch?.healthy ? "HEARTBEAT ACTIVE" : "HEARTBEAT MISSED"}
+            </span>
+            <span className="text-[#334155]">({metaHealth.deadMansSwitch?.lastHeartbeatSecondsAgo}s ago)</span>
+          </span>
+        </header>
+
+        <div className="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-sm tabular-nums">
+          {(metaHealth.instances || []).map((inst) => (
+            <div key={inst.id} className="rounded-lg border border-brand-200 bg-brand-50/70 p-3.5">
+              <div className="flex items-center justify-between text-[#0B2540]">
+                <span className="inline-flex items-center gap-1.5 font-semibold">
+                  <Server className="h-4 w-4 text-brand-700" />
+                  {inst.id} (:{inst.port})
+                </span>
+                <span className="badge ok">{inst.status}</span>
+              </div>
+              <div className="mt-1.5 text-[13px] text-[#334155]">Mode: {inst.mode}</div>
+            </div>
+          ))}
+
+          <div className="rounded-lg border border-brand-200 bg-brand-50/70 p-3.5">
+            <div className="flex items-center justify-between text-[#0B2540]">
+              <span className="font-semibold">Outbox Dispatcher</span>
+              <span className="badge ok">{metaHealth.worker?.status}</span>
+            </div>
+            <div className="mt-1.5 text-[13px] text-[#334155]">
+              Queue age: {metaHealth.worker?.queueAgeMs} ms · Pending: {metaHealth.worker?.outboxPending}
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-brand-200 bg-brand-50/70 p-3.5">
+            <div className="flex items-center justify-between text-[#0B2540]">
+              <span className="font-semibold">Query Budget (R9)</span>
+              <span className="badge sev3">
+                {metaHealth.queryBudget?.queriesPerCycle} / {metaHealth.queryBudget?.maxBudget}
+              </span>
+            </div>
+            <div className="mt-1.5 text-[13px] text-[#334155]">
+              Cache hit ratio: {Math.round((metaHealth.queryBudget?.cacheHitRate || 0) * 100)}%
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <section className="card">
+          <header className="card-header">
+            <h3 className="text-base font-semibold text-brand-800 flex items-center gap-2">
+              <Bell className="h-4 w-4 text-brand-700" />
+              Platform Alert Lifecycle (Fire &amp; Clear — R13)
+            </h3>
+          </header>
+          <div className="divide-y divide-brand-100 bg-white">
+            {(metaHealth.alerts || []).map((al) => (
+              <div key={al.name} className="p-4 text-sm space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-[#0B2540]">{al.name}</span>
+                  <span className={al.state === "FIRING" ? "badge sev1" : "badge ok"}>
+                    {al.state}
+                  </span>
+                </div>
+                <div className="text-[#334155]">{al.detail}</div>
+                <div className="text-[13px] text-[#334155] tabular-nums">
+                  Fired: {formatBst(al.firedAt)}
+                  {al.clearedAt ? ` · Cleared: ${formatBst(al.clearedAt)}` : " · Active"}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <section className="card">
+          <header className="card-header">
+            <h3 className="text-base font-semibold text-brand-800 flex items-center gap-2">
+              <Activity className="h-4 w-4 text-brand-700" />
+              OpenTelemetry Collector Fault Detection (R7)
+            </h3>
+          </header>
+          <div className="divide-y divide-brand-100 bg-white">
+            {(metaHealth.pipelineFaults || []).map((pf) => (
+              <div key={pf.id} className="p-4 text-sm flex items-start justify-between gap-3">
+                <div>
+                  <div className="code-inline font-semibold text-[#0B2540]">{pf.id}</div>
+                  <div className="text-[#334155] mt-0.5">{pf.detail}</div>
+                </div>
+                <span className={`shrink-0 ${pf.detected ? "badge degraded" : "badge ok"}`}>
+                  {pf.detected ? "DETECTED" : "NOMINAL"}
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
+      </div>
+
+      <section className="card">
+        <header className="card-header flex flex-wrap items-center justify-between gap-3">
+          <h3 className="text-base font-semibold text-brand-800 flex items-center gap-2">
+            <BookOpen className="h-4 w-4 text-brand-700" />
+            Calibration Metrics, Operator Corrections &amp; Post-Incident Review (R14)
+          </h3>
+          {selectedIncident && (
+            <button
+              type="button"
+              onClick={handleGeneratePir}
+              className="btn-primary focus-ring inline-flex items-center gap-1.5 px-3.5 py-1.5 text-sm"
+            >
+              <FileText className="h-4 w-4" />
+              Generate PIR ({selectedIncident.id})
+            </button>
+          )}
+        </header>
+
+        <div className="p-4 space-y-4">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm tabular-nums">
+            <div className="rounded-lg border border-brand-200 bg-brand-50/70 p-3">
+              <div className="text-[13px] text-[#334155] font-medium">Incidents Evaluated</div>
+              <div className="metric-value text-xl font-semibold mt-0.5">
+                {metaHealth.calibration?.incidentsObserved}
+              </div>
+            </div>
+            <div className="rounded-lg border border-brand-200 bg-brand-50/70 p-3">
+              <div className="text-[13px] text-[#334155] font-medium">Attributed</div>
+              <div className="metric-value text-xl font-semibold mt-0.5">
+                {metaHealth.calibration?.attributedCount}
+              </div>
+            </div>
+            <div className="rounded-lg border border-brand-200 bg-brand-50/70 p-3">
+              <div className="text-[13px] text-[#334155] font-medium">Calibrated Abstentions</div>
+              <div className="text-xl font-semibold text-[#6D28D9] mt-0.5">
+                {metaHealth.calibration?.abstainedCount}
+              </div>
+            </div>
+            <div className="rounded-lg border border-brand-200 bg-brand-50/70 p-3">
+              <div className="text-[13px] text-[#334155] font-medium">Evidence Path Validity</div>
+              <div className="text-xl font-semibold text-[#15803D] mt-0.5">
+                {metaHealth.calibration?.evidencePathValidityPct}%
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <div className="text-sm font-semibold text-[#0B2540]">
+              Persisted Operator Corrections (Retrieved Into Subsequent Runs)
+            </div>
+            <div className="divide-y divide-brand-100 rounded-lg border border-brand-200 bg-white">
+              {(metaHealth.corrections || []).map((c) => (
+                <div key={c.id} className="p-3.5 text-sm space-y-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[#0B2540] font-semibold">
+                      {c.id} · {c.incidentId} · {c.field}
+                    </span>
+                    <span className="text-[13px] text-[#334155] tabular-nums">
+                      {formatBst(c.createdAt)} · By {c.actor}
+                    </span>
+                  </div>
+                  <div className="code-inline text-brand-700">
+                    {String(c.oldValue)} → {String(c.newValue)}
+                  </div>
+                  <div className="text-[#334155]">{c.rationale}</div>
+                  {c.laterImpact && (
+                    <div className="text-[#15803D] text-[13px] font-medium flex items-center gap-1.5">
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                      Subsequent decision impact: {c.laterImpact}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {pirMarkdown !== null && (
+            <div className="rounded-lg border border-brand-200 bg-brand-50 p-3.5 space-y-2">
+              <div className="flex items-center justify-between text-[13px] font-medium text-[#334155]">
+                <span>Post-Incident Review Document ({selectedIncident?.id})</span>
+                <button
+                  type="button"
+                  onClick={() => setPirMarkdown(null)}
+                  className="text-brand-700 font-semibold hover:underline"
+                >
+                  Dismiss
+                </button>
+              </div>
+              <pre className="code-block text-[#0B2540] whitespace-pre-wrap">
+                {pirMarkdown}
+              </pre>
+            </div>
+          )}
+        </div>
+      </section>
+    </div>
+  );
+}
