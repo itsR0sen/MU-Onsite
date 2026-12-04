@@ -323,7 +323,7 @@ function baseSourcesSearched() {
   ];
 }
 
-function baseDecision(profileKey) {
+function baseDecision(profileKey, { runId = "EVAL-MOCK", isPreseeded = false, timestamp = "2026-12-04T19:46:10Z" } = {}) {
   if (profileKey === "stage_halt") {
     return {
       id: "DEC-MOCK-HALT",
@@ -335,6 +335,15 @@ function baseDecision(profileKey) {
       autonomyLevel: "L0",
       reversible: true,
       idempotencyClass: "git-pr-idempotent",
+      actionable: false,
+      blockedReason: "Blocked by HumanRecencyGuard (<30m EMERGENCY- commit) and GitOpsSelfHealGuard.",
+      approval: {
+        status: "pending",
+        decidedBy: null,
+        decidedAt: null,
+        rationale: null,
+      },
+      executedActions: [],
       blastRadius: {
         affectedServices: ["gateway-edge", "payments-api", "ledger-service"],
         affectedRoutes: ["POST /v1/payments/authorize", "POST /v1/payments/capture"],
@@ -352,6 +361,21 @@ function baseDecision(profileKey) {
     };
   }
 
+  const preExecuted = isPreseeded || profileKey === "verified_recovery";
+  const initialExecutedActions = preExecuted
+    ? [
+        {
+          step: 1,
+          action: "propose_field_revert_pr",
+          target: "gitops/prod/mesh/ledger-destination-rule.yaml",
+          idempotencyKey: `${runId}-revert-1`,
+          executedAt: timestamp,
+          message: "Mock GitOps PR #419 opened restoring maxConnections: 20 -> 200.",
+          isMock: true,
+        },
+      ]
+    : [];
+
   return {
     id: "DEC-MOCK-01",
     recommendedAction: "Open field-level GitOps revert PR restoring maxConnections to 200",
@@ -363,14 +387,44 @@ function baseDecision(profileKey) {
     autonomyLevel: "L1",
     reversible: true,
     idempotencyClass: "git-pr-idempotent",
+    actionable: true,
+    blockedReason: null,
+    approval: preExecuted
+      ? {
+          status: "approved",
+          decidedBy: "SRE",
+          decidedAt: timestamp,
+          rationale: "Approved bounded L1 GitOps field-level revert",
+        }
+      : {
+          status: "pending",
+          decidedBy: null,
+          decidedAt: null,
+          rationale: null,
+        },
+    executedActions: initialExecutedActions,
     blastRadius: {
       affectedServices: ["gateway-edge", "payments-api", "ledger-service"],
       affectedRoutes: ["POST /v1/payments/authorize", "POST /v1/payments/capture"],
       excludedOffPath: ["settlement-service", "notification-service", "fx-rates-cache"],
     },
     ladder: [
-      { step: 1, action: "propose_field_revert_pr", target: "gitops/prod/mesh/ledger-destination-rule.yaml", autonomy: "L1", reversible: true, status: "executed" },
-      { step: 2, action: "hold_load_shedding_step", target: "gateway-edge retry budget guard", autonomy: "L2", reversible: true, status: "held_for_approval" },
+      {
+        step: 1,
+        action: "propose_field_revert_pr",
+        target: "gitops/prod/mesh/ledger-destination-rule.yaml",
+        autonomy: "L1",
+        reversible: true,
+        status: preExecuted ? "executed" : "awaiting_approval",
+      },
+      {
+        step: 2,
+        action: "hold_load_shedding_step",
+        target: "gateway-edge retry budget guard",
+        autonomy: "L2",
+        reversible: true,
+        status: "held_for_approval",
+      },
     ],
     rejectedAlternatives: [
       { option: "Restart payments-api pods", reasonRejected: "Pod restarts do not alter Envoy DestinationRule connection limits and increase cold-start latency." },
@@ -471,7 +525,7 @@ function baseSafetyChecks(profileKey) {
   ];
 }
 
-function baseVerification(profileKey) {
+function baseVerification(profileKey, { isPreseeded = false } = {}) {
   if (profileKey === "stage_halt") {
     return {
       state: "proposed",
@@ -501,6 +555,22 @@ function baseVerification(profileKey) {
       isMock: true,
     };
   }
+  if (!isPreseeded) {
+    return {
+      state: "proposed",
+      summary: "AI-proposed bounded L1 remediation is awaiting human consent before execution.",
+      causeRemovedAt: null,
+      symptomResolvedAt: null,
+      holdWindowLabel: "10m post-remediation hold (awaiting approval & execution)",
+      canCloseIncident: false,
+      prerequisites: [
+        "Approve the proposed remediation plan in Decision",
+        "Execute the approved action",
+        "Verify 10m continuous hold recovery before closure",
+      ],
+      isMock: true,
+    };
+  }
   return {
     state: "recovery_not_verified",
     summary:
@@ -517,7 +587,7 @@ function baseVerification(profileKey) {
   };
 }
 
-function baseAuditEvents(runId, profileKey) {
+function baseAuditEvents(runId, profileKey, { isPreseeded = false } = {}) {
   const events = [
     {
       seq: 1,
@@ -578,7 +648,7 @@ function baseAuditEvents(runId, profileKey) {
         isMock: true,
       }
     );
-  } else {
+  } else if (isPreseeded) {
     events.push(
       {
         seq: 4,
@@ -658,10 +728,12 @@ function baseTrajectorySteps(profileKey) {
   ];
 }
 
-export function buildMockEvaluationRun({ runId, submittedFiles = [], profileKey = "standard", createdAt }) {
+export function buildMockEvaluationRun({ runId, submittedFiles = [], profileKey = "standard", createdAt, isPreseeded = false }) {
   const ts = createdAt || new Date().toISOString();
   const titleMap = {
-    standard: "Upstream TCP pool collapse on ledger-service (Hold not yet verified)",
+    standard: isPreseeded
+      ? "Upstream TCP pool collapse on ledger-service (Hold not yet verified)"
+      : "Upstream TCP pool collapse on ledger-service (Awaiting human consent)",
     stage_halt: "Safety-halted remediation on emergency change conflict",
     verified_recovery: "Connection pool revert verified after 10m hold window",
   };
@@ -719,10 +791,10 @@ export function buildMockEvaluationRun({ runId, submittedFiles = [], profileKey 
       "2-minute Prometheus scrape gap on ledger-service DB connection metrics during onset window.",
       "Local client validation does not confirm production schema parity until Sprint 2 backend ingestion.",
     ],
-    decision: baseDecision(profileKey),
+    decision: baseDecision(profileKey, { runId, isPreseeded, timestamp: ts }),
     safetyChecks: baseSafetyChecks(profileKey),
-    verification: baseVerification(profileKey),
-    auditEvents: baseAuditEvents(runId, profileKey),
+    verification: baseVerification(profileKey, { isPreseeded }),
+    auditEvents: baseAuditEvents(runId, profileKey, { isPreseeded }),
     trajectorySteps: baseTrajectorySteps(profileKey),
     isMock: true,
   };
@@ -758,7 +830,7 @@ export function createPreseededDemoRuns() {
   ];
 
   return seeds.map((seed) => {
-    const run = buildMockEvaluationRun(seed);
+    const run = buildMockEvaluationRun({ ...seed, isPreseeded: true });
     run.status = seed.profileKey === "stage_halt" ? "halted" : "completed";
     run.completedAt = seed.createdAt;
     run.stages = run.stages.map((st, idx) => {

@@ -537,4 +537,325 @@ export const evaluationService = {
         isMock: true,
       }));
   },
+
+  /**
+   * Record human consent decision (approved / rejected / escalated) for an actionable plan.
+   * Deterministic service rules refuse approval whenever any SafetyCheck is blocked.
+   */
+  async approvePlan(runId, { decision, role = "SRE", rationale = "" } = {}) {
+    const run = runStore.get(runId);
+    if (!run) {
+      const err = new Error(`Evaluation run ${runId} not found.`);
+      err.code = "NOT_FOUND";
+      throw err;
+    }
+    if (!["approved", "rejected", "escalated"].includes(decision)) {
+      const err = new Error(`Invalid consent decision: ${decision}`);
+      err.code = "VALIDATION_ERROR";
+      throw err;
+    }
+    const blockedGuards = (run.safetyChecks || []).filter((c) => c.status === "blocked");
+    if (decision === "approved" && (blockedGuards.length > 0 || !run.decision?.actionable)) {
+      const guardNames = blockedGuards.map((g) => g.guard).join(", ") || "SafetyChain";
+      const nextAudit = [
+        ...(run.auditEvents || []),
+        {
+          seq: (run.auditEvents?.length || 0) + 1,
+          entityId: runId,
+          eventType: "action_refused",
+          actor: role,
+          occurredAt: new Date().toISOString(),
+          payload: { code: "SAFETY_CHAIN_BLOCKED", guards: blockedGuards.map((g) => g.guard) },
+          isMock: true,
+        },
+      ];
+      runStore.set(runId, { ...run, auditEvents: nextAudit });
+      const err = new Error(
+        run.decision?.blockedReason || `Approval refused by ${guardNames}.`
+      );
+      err.code = "SAFETY_CHAIN_BLOCKED";
+      throw err;
+    }
+
+    const now = new Date().toISOString();
+    const cleanRationale = rationale.trim() || `${decision} by ${role} via Evidence Console`;
+    const eventType =
+      decision === "approved"
+        ? "plan_approved"
+        : decision === "rejected"
+        ? "plan_rejected"
+        : "plan_escalated";
+
+    const updatedDecision = {
+      ...run.decision,
+      approval: {
+        status: decision,
+        decidedBy: role,
+        decidedAt: now,
+        rationale: cleanRationale,
+      },
+      ladder: (run.decision?.ladder || []).map((item, idx) =>
+        idx === 0 && item.status !== "executed" && item.status !== "blocked"
+          ? { ...item, status: decision === "approved" ? "approved" : decision }
+          : item
+      ),
+    };
+
+    const updatedVerification =
+      decision === "approved" && run.verification?.state === "proposed"
+        ? {
+            ...run.verification,
+            state: "approved",
+            summary: `Approved by ${role}; ready for bounded execution.`,
+            prerequisites: [
+              "Execute the approved remediation action in Decision",
+              "Verify 10m continuous hold recovery before closure",
+            ],
+          }
+        : decision !== "approved"
+        ? {
+            ...run.verification,
+            state: "proposed",
+            summary: `Remediation ${decision} by ${role}; no automated action will run.`,
+          }
+        : run.verification;
+
+    const updatedAudit = [
+      ...(run.auditEvents || []),
+      {
+        seq: (run.auditEvents?.length || 0) + 1,
+        entityId: runId,
+        eventType,
+        actor: role,
+        occurredAt: now,
+        payload: { decision, rationale: cleanRationale, isMock: true },
+        isMock: true,
+      },
+    ];
+
+    const updatedRun = {
+      ...run,
+      decision: updatedDecision,
+      verification: updatedVerification,
+      auditEvents: updatedAudit,
+      isMock: true,
+    };
+    runStore.set(runId, updatedRun);
+    return { ...updatedRun, isMock: true };
+  },
+
+  /**
+   * Execute an approved recovery step (or replay an existing idempotencyKey).
+   * Enforces Kill Switch, Safety Chain, and Approval preconditions inside the service.
+   */
+  async executeAction(runId, { step = 1, idempotencyKey, role = "SRE", killSwitchActive = false } = {}) {
+    const run = runStore.get(runId);
+    if (!run) {
+      const err = new Error(`Evaluation run ${runId} not found.`);
+      err.code = "NOT_FOUND";
+      throw err;
+    }
+
+    const now = new Date().toISOString();
+    const recordRefusal = (code, message) => {
+      const nextAudit = [
+        ...(run.auditEvents || []),
+        {
+          seq: (run.auditEvents?.length || 0) + 1,
+          entityId: runId,
+          eventType: "action_refused",
+          actor: role,
+          occurredAt: now,
+          payload: { code, message, step },
+          isMock: true,
+        },
+      ];
+      runStore.set(runId, { ...run, auditEvents: nextAudit });
+      const err = new Error(message);
+      err.code = code;
+      throw err;
+    };
+
+    if (killSwitchActive) {
+      recordRefusal("KILL_SWITCH_ACTIVE", "Execution refused: Emergency Halt (L0) kill switch is active.");
+    }
+
+    const blockedGuards = (run.safetyChecks || []).filter((c) => c.status === "blocked");
+    if (blockedGuards.length > 0 || !run.decision?.actionable) {
+      recordRefusal(
+        "SAFETY_CHAIN_BLOCKED",
+        run.decision?.blockedReason ||
+          `Execution refused by ${blockedGuards.map((g) => g.guard).join(", ")}.`
+      );
+    }
+
+    if (run.decision?.approval?.status !== "approved") {
+      recordRefusal(
+        "APPROVAL_REQUIRED",
+        "Human approval is required before executing any remediation action."
+      );
+    }
+
+    const ladderItem = (run.decision?.ladder || []).find((i) => i.step === step) || run.decision?.ladder?.[0];
+    if (!ladderItem) {
+      recordRefusal("NOT_FOUND", `Recovery step ${step} not found.`);
+    }
+
+    const key = idempotencyKey || `${runId}-step-${ladderItem.step}-1`;
+    const existing = (run.decision?.executedActions || []).find((a) => a.idempotencyKey === key);
+    if (existing) {
+      const updatedAudit = [
+        ...(run.auditEvents || []),
+        {
+          seq: (run.auditEvents?.length || 0) + 1,
+          entityId: runId,
+          eventType: "action_replayed",
+          actor: role,
+          occurredAt: now,
+          payload: {
+            idempotencyKey: key,
+            step: ladderItem.step,
+            note: "Duplicate execution suppressed; stored outcome returned.",
+          },
+          isMock: true,
+        },
+      ];
+      const replayedRun = { ...run, auditEvents: updatedAudit, isMock: true };
+      runStore.set(runId, replayedRun);
+      return { run: replayedRun, replayed: true, action: existing, isMock: true };
+    }
+
+    const executedRecord = {
+      step: ladderItem.step,
+      action: ladderItem.action,
+      target: ladderItem.target,
+      idempotencyKey: key,
+      executedAt: now,
+      message: `Mock ${ladderItem.action} executed on ${ladderItem.target} with human consent.`,
+      isMock: true,
+    };
+
+    const updatedDecision = {
+      ...run.decision,
+      executedActions: [...(run.decision.executedActions || []), executedRecord],
+      ladder: (run.decision.ladder || []).map((item) =>
+        item.step === ladderItem.step ? { ...item, status: "executed" } : item
+      ),
+    };
+
+    const updatedVerification = {
+      ...run.verification,
+      state: "executed",
+      causeRemovedAt: run.verification?.causeRemovedAt || now,
+      symptomResolvedAt: null,
+      holdWindowLabel: "10m post-remediation hold (observing edge SLI)",
+      summary: `Executed ${ladderItem.action} with human consent (${role}); verifying hold stability.`,
+      canCloseIncident: false,
+      prerequisites: ["Record hold-period recovery verification before closure"],
+    };
+
+    const updatedAudit = [
+      ...(run.auditEvents || []),
+      {
+        seq: (run.auditEvents?.length || 0) + 1,
+        entityId: runId,
+        eventType: "action_executed",
+        actor: role,
+        occurredAt: now,
+        payload: {
+          step: ladderItem.step,
+          action: ladderItem.action,
+          target: ladderItem.target,
+          idempotencyKey: key,
+        },
+        isMock: true,
+      },
+    ];
+
+    const updatedRun = {
+      ...run,
+      decision: updatedDecision,
+      verification: updatedVerification,
+      auditEvents: updatedAudit,
+      isMock: true,
+    };
+    runStore.set(runId, updatedRun);
+    return { run: updatedRun, replayed: false, action: executedRecord, isMock: true };
+  },
+
+  /**
+   * Record post-remediation hold verification result (Recovery Verified vs Recovery Not Verified).
+   */
+  async verifyRecovery(runId, { recovered, role = "SRE", note = "" } = {}) {
+    const run = runStore.get(runId);
+    if (!run) {
+      const err = new Error(`Evaluation run ${runId} not found.`);
+      err.code = "NOT_FOUND";
+      throw err;
+    }
+
+    const currentState = run.verification?.state;
+    if (!["executed", "recovery_not_verified"].includes(currentState)) {
+      const err = new Error(
+        `Cannot record hold verification in state "${currentState}"; execute an approved action first.`
+      );
+      err.code = "EXECUTION_REQUIRED";
+      throw err;
+    }
+
+    const now = new Date().toISOString();
+    const updatedVerification = recovered
+      ? {
+          ...run.verification,
+          state: "recovery_verified",
+          symptomResolvedAt: now,
+          holdWindowLabel: "10m continuous hold verified (SLI recovered)",
+          summary:
+            note.trim() ||
+            "Cause removed and hold-period telemetry verified clean; ready for human closure.",
+          canCloseIncident: true,
+          prerequisites: ["Human operator closure sign-off ready"],
+        }
+      : {
+          ...run.verification,
+          state: "recovery_not_verified",
+          symptomResolvedAt: null,
+          holdWindowLabel: "10m hold window incomplete — symptom persists",
+          summary:
+            note.trim() ||
+            "Cause removed, but symptom persists during hold observation; closure remains locked.",
+          canCloseIncident: false,
+          prerequisites: [
+            "Investigate residual retry storm or escalate",
+            "Re-verify 10m continuous edge SLI recovery before closing",
+          ],
+        };
+
+    const updatedAudit = [
+      ...(run.auditEvents || []),
+      {
+        seq: (run.auditEvents?.length || 0) + 1,
+        entityId: runId,
+        eventType: recovered ? "recovery_verified" : "verification_failed",
+        actor: role,
+        occurredAt: now,
+        payload: {
+          recovered: Boolean(recovered),
+          causeRemovedAt: updatedVerification.causeRemovedAt,
+          symptomResolvedAt: updatedVerification.symptomResolvedAt,
+          note: note.trim() || undefined,
+        },
+        isMock: true,
+      },
+    ];
+
+    const updatedRun = {
+      ...run,
+      verification: updatedVerification,
+      auditEvents: updatedAudit,
+      isMock: true,
+    };
+    runStore.set(runId, updatedRun);
+    return { ...updatedRun, isMock: true };
+  },
 };

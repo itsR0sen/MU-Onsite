@@ -141,6 +141,10 @@ export const LOCAL_VALIDATION_DISCLAIMER =
  * @property {string} autonomyLevel - "L0" | "L1" | "L2" | "L3"
  * @property {boolean} reversible
  * @property {string} idempotencyClass
+ * @property {boolean} actionable - True only when service response permits execution/approval
+ * @property {string | null} blockedReason - Present when Safety Chain blocks actionability
+ * @property {{ status: "pending" | "approved" | "rejected" | "escalated", decidedBy: string | null, decidedAt: string | null, rationale: string | null }} approval
+ * @property {Array<{ step: number, action: string, target: string, idempotencyKey: string, executedAt: string, message: string, isMock: boolean }>} executedActions
  * @property {{ affectedServices: string[], affectedRoutes: string[], excludedOffPath: string[] }} blastRadius
  * @property {Array<{ step: number, action: string, target: string, autonomy: string, reversible: boolean, status: string }>} ladder
  * @property {Array<{ option: string, reasonRejected: string }>} rejectedAlternatives

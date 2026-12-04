@@ -264,6 +264,104 @@ export function EvaluationProvider({ children }) {
     dispatch({ type: "SET_RESULT", result, goToResults: true });
   }, []);
 
+  const approvePlan = useCallback(
+    async (runId, payload) => {
+      try {
+        const updated = await evaluationService.approvePlan(runId, payload);
+        dispatch({ type: "SET_RESULT", result: updated, goToResults: false });
+        await refreshHistory();
+        dispatch({
+          type: "SET_TOAST",
+          toast: {
+            id: Date.now(),
+            kind: "success",
+            message: `Remediation plan ${payload.decision} by ${payload.role || "SRE"}.`,
+          },
+        });
+        return updated;
+      } catch (err) {
+        const latest = await evaluationService.getResults(runId).catch(() => null);
+        if (latest) dispatch({ type: "SET_RESULT", result: latest, goToResults: false });
+        dispatch({
+          type: "SET_TOAST",
+          toast: {
+            id: Date.now(),
+            kind: "error",
+            message: `[${err?.code || "ERROR"}] ${err?.message || "Approval failed"}`,
+          },
+        });
+        throw err;
+      }
+    },
+    [refreshHistory]
+  );
+
+  const executeAction = useCallback(
+    async (runId, payload) => {
+      try {
+        const res = await evaluationService.executeAction(runId, payload);
+        dispatch({ type: "SET_RESULT", result: res.run, goToResults: false });
+        await refreshHistory();
+        dispatch({
+          type: "SET_TOAST",
+          toast: {
+            id: Date.now(),
+            kind: "success",
+            message: res.replayed
+              ? `Idempotent replay suppressed duplicate execution (${res.action?.idempotencyKey}).`
+              : `Executed ${res.action?.action} with human consent.`,
+          },
+        });
+        return res;
+      } catch (err) {
+        const latest = await evaluationService.getResults(runId).catch(() => null);
+        if (latest) dispatch({ type: "SET_RESULT", result: latest, goToResults: false });
+        dispatch({
+          type: "SET_TOAST",
+          toast: {
+            id: Date.now(),
+            kind: "error",
+            message: `[${err?.code || "ERROR"}] ${err?.message || "Execution refused"}`,
+          },
+        });
+        throw err;
+      }
+    },
+    [refreshHistory]
+  );
+
+  const verifyRecovery = useCallback(
+    async (runId, payload) => {
+      try {
+        const updated = await evaluationService.verifyRecovery(runId, payload);
+        dispatch({ type: "SET_RESULT", result: updated, goToResults: false });
+        await refreshHistory();
+        dispatch({
+          type: "SET_TOAST",
+          toast: {
+            id: Date.now(),
+            kind: "success",
+            message: payload.recovered
+              ? "Hold-period recovery verified; ready for human closure."
+              : "Symptom persisted during hold check; marked Recovery Not Verified.",
+          },
+        });
+        return updated;
+      } catch (err) {
+        dispatch({
+          type: "SET_TOAST",
+          toast: {
+            id: Date.now(),
+            kind: "error",
+            message: `[${err?.code || "ERROR"}] ${err?.message || "Verification failed"}`,
+          },
+        });
+        throw err;
+      }
+    },
+    [refreshHistory]
+  );
+
   const value = {
     ...state,
     profiles: evaluationService.getMockProfiles(),
@@ -276,6 +374,9 @@ export function EvaluationProvider({ children }) {
     clearFiles,
     startEvaluation,
     openResultRun,
+    approvePlan,
+    executeAction,
+    verifyRecovery,
     viewCurrentResults: () => dispatch({ type: "SET_FLOW_STEP", step: "results" }),
     startNewEvaluation: () => dispatch({ type: "RESET_NEW_EVALUATION" }),
     dismissToast: () => dispatch({ type: "SET_TOAST", toast: null }),

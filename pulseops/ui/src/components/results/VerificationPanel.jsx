@@ -59,8 +59,14 @@ const PROGRESSION_ORDER = ["proposed", "approved", "executed"];
  * Displays the 5-state verification track (Proposed, Approved, Executed,
  * Recovery Verified, Recovery Not Verified) adapted from VerifyCloseBar.
  */
-export default function VerificationPanel({ verification = null, isMock = false }) {
+export default function VerificationPanel({
+  verification = null,
+  role = "SRE",
+  onVerifyRecovery = null,
+  isMock = false,
+}) {
   const [previewState, setPreviewState] = useState(null);
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     setPreviewState(null);
@@ -84,6 +90,22 @@ export default function VerificationPanel({ verification = null, isMock = false 
   const current = activeVerification.state;
   const isNotVerified = current === "recovery_not_verified";
   const isVerified = current === "recovery_verified";
+  const canRecordHold =
+    !previewState &&
+    onVerifyRecovery &&
+    ["executed", "recovery_not_verified"].includes(verification.state);
+
+  const handleRecordHold = async (recovered) => {
+    if (!onVerifyRecovery || busy) return;
+    setBusy(true);
+    try {
+      await onVerifyRecovery({ recovered, role });
+    } catch {
+      // Handled via evaluationState toast
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const reachedCount =
     current === "proposed"
@@ -298,6 +320,37 @@ export default function VerificationPanel({ verification = null, isMock = false 
                 <li key={i}>{p}</li>
               ))}
             </ul>
+          </div>
+        )}
+
+        {canRecordHold && (
+          <div
+            className="rounded-lg border px-3.5 py-3 flex flex-wrap items-center justify-between gap-2.5"
+            style={{ backgroundColor: "var(--surface-raised)", borderColor: "var(--border)" }}
+          >
+            <div className="text-[13px]" style={{ color: "var(--text-secondary)" }}>
+              Record post-remediation hold verification ({role}):
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => handleRecordHold(true)}
+                className="btn-primary focus-ring inline-flex items-center gap-1.5 px-3.5 py-1.5 text-sm disabled:opacity-45"
+              >
+                <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                Record recovery verified
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => handleRecordHold(false)}
+                className="btn-secondary focus-ring inline-flex items-center gap-1.5 px-3.5 py-1.5 text-sm disabled:opacity-45"
+              >
+                <AlertCircle className="h-4 w-4" aria-hidden="true" />
+                Symptom persists (Not verified)
+              </button>
+            </div>
           </div>
         )}
       </div>

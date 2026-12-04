@@ -37,7 +37,7 @@ const SECTIONS = [
  * Organized evaluation results shell with sticky summary header, section nav
  * (sidebar on desktop, horizontal tablist on mobile), and Evaluation History.
  */
-export default function ResultsPage() {
+export default function ResultsPage({ role = "SRE", killSwitchActive = false }) {
   const {
     flowStep,
     setFlowStep,
@@ -45,6 +45,9 @@ export default function ResultsPage() {
     currentResult,
     historyRuns,
     openResultRun,
+    approvePlan,
+    executeAction,
+    verifyRecovery,
     startNewEvaluation,
   } = useEvaluation();
 
@@ -258,7 +261,13 @@ export default function ResultsPage() {
 
           {activeSection === "decision" && (
             <DecisionPanel
+              runId={currentResult.id}
               decision={currentResult.decision}
+              safetyChecks={currentResult.safetyChecks}
+              role={role}
+              killSwitchActive={killSwitchActive}
+              onApprovePlan={(payload) => approvePlan(currentResult.id, payload)}
+              onExecuteAction={(payload) => executeAction(currentResult.id, payload)}
               isMock={currentResult.isMock}
             />
           )}
@@ -274,6 +283,8 @@ export default function ResultsPage() {
           {activeSection === "verification" && (
             <VerificationPanel
               verification={currentResult.verification}
+              role={role}
+              onVerifyRecovery={(payload) => verifyRecovery(currentResult.id, payload)}
               isMock={currentResult.isMock}
             />
           )}

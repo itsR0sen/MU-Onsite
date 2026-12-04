@@ -161,7 +161,7 @@ function ConsoleShell() {
             role="status"
             className="fixed bottom-5 right-5 z-50 max-w-md shadow-xl rounded-lg border px-4 py-3 flex items-start justify-between gap-3 text-sm"
             style={
-              feedback?.kind === "error"
+              (feedback?.kind || toast?.kind) === "error"
                 ? {
                     backgroundColor: "var(--surface)",
                     borderColor: "var(--status-error-border)",
@@ -175,7 +175,7 @@ function ConsoleShell() {
             }
           >
             <div className="flex items-start gap-2.5">
-              {feedback?.kind === "error" ? (
+              {(feedback?.kind || toast?.kind) === "error" ? (
                 <AlertOctagon className="h-5 w-5 shrink-0 mt-0.5" aria-hidden="true" />
               ) : (
                 <CheckCircle2 className="h-5 w-5 shrink-0 mt-0.5" aria-hidden="true" />
@@ -216,7 +216,11 @@ function ConsoleShell() {
         )}
 
         {activeTab === "evaluation" &&
-          (flowStep === "results" ? <ResultsPage /> : <EvaluationPage />)}
+          (flowStep === "results" ? (
+            <ResultsPage role={role} killSwitchActive={Boolean(readyz?.killSwitch)} />
+          ) : (
+            <EvaluationPage />
+          ))}
 
         {activeTab === "trajectory" && (
           <TrajectoryViewer
