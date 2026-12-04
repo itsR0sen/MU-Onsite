@@ -1,209 +1,231 @@
 import React, { useState } from "react";
 import {
-  Activity,
   AlertOctagon,
-  Bot,
+  FileSearch,
   HeartPulse,
   Layers,
-  Play,
+  Moon,
   Power,
   Server,
   ShieldAlert,
+  Sun,
   Terminal,
 } from "lucide-react";
-import { SCENARIO_OPTIONS } from "../api/mockStore.js";
+import DemoBadge from "./layout/DemoBadge.jsx";
 
-// Supported operator roles governing RBAC permissions
 const ROLES = ["SRE", "Platform Engineer", "Service Owner", "Manager"];
 
-// Top-level console tabs across operations, trajectory, platform health, and services
-const TABS = [
-  { id: "command", label: "Incident Operations", icon: Activity },
+const NAV_ITEMS = [
+  { id: "evaluation", label: "Evidence Evaluation", icon: FileSearch },
   { id: "trajectory", label: "Agent Trajectory", icon: Terminal },
   { id: "health", label: "Platform Telemetry", icon: HeartPulse },
   { id: "services", label: "Service Catalog", icon: Layers },
 ];
 
-// Sticky command bar for scenario replay, reading mode, role switching, and L0 kill switch
+/**
+ * Persistent top command bar: navigation across Evidence Evaluation and retained
+ * platform views, readiness status, demo data indicator, role context, and L0 kill switch.
+ */
 export default function TopCommandBar({
   readyz,
   activeTab,
   onTabChange,
   role,
   onRoleChange,
-  onReplayScenario,
-  replaying,
   onToggleKillSwitch,
+  showDemoBadge,
+  theme,
+  onToggleTheme,
 }) {
-  const [selectedScenario, setSelectedScenario] = useState("A");
-  const [readingMode, setReadingMode] = useState("corrected");
   const [confirmKill, setConfirmKill] = useState(false);
-
-  // Group scenario fixtures by Part I, Part II, Agentic, and Variants for optgroups
-  const groupedScenarios = SCENARIO_OPTIONS.reduce((acc, opt) => {
-    if (!acc[opt.group]) acc[opt.group] = [];
-    acc[opt.group].push(opt);
-    return acc;
-  }, {});
 
   const mode = readyz?.mode || "PREVIEW";
   const killActive = Boolean(readyz?.killSwitch);
-  const reasoningLabel =
-    mode === "PREVIEW"
-      ? "Preview"
-      : readyz?.reasoningAdapter === "llm"
-      ? mode === "DEGRADED"
-        ? "LLM Fallback"
-        : `LLM: ${readyz?.llmModel || "ollama"}`
-      : "Rules";
 
-  const modeBadgeClass =
+  const modeStyle =
     mode === "LIVE"
-      ? "bg-[#DCFCE7] text-[#15803D]"
-      : mode === "DEGRADED" || mode === "READ-ONLY"
-      ? "bg-[#E2E8F0] text-[#334155]"
-      : "bg-[#E0F2FE] text-[#0369A1]";
-
-  const modeDotClass =
-    mode === "LIVE"
-      ? "bg-[#15803D]"
-      : mode === "DEGRADED" || mode === "READ-ONLY"
-      ? "bg-[#334155]"
-      : "bg-[#0369A1]";
-
-  const modeLabel =
-    mode === "DEGRADED"
-      ? "DEGRADED — Rules Fallback"
+      ? {
+          color: "var(--status-success)",
+          bg: "var(--status-success-bg)",
+          border: "var(--status-success-border)",
+          label: "LIVE",
+        }
+      : mode === "DEGRADED"
+      ? {
+          color: "var(--status-warning)",
+          bg: "var(--status-warning-bg)",
+          border: "var(--status-warning-border)",
+          label: "DEGRADED · Rules fallback",
+        }
       : mode === "READ-ONLY"
-      ? "READ-ONLY — Store Unreachable"
-      : mode;
+      ? {
+          color: "var(--status-error)",
+          bg: "var(--status-error-bg)",
+          border: "var(--status-error-border)",
+          label: "READ-ONLY · Store offline",
+        }
+      : {
+          color: "var(--status-info)",
+          bg: "var(--status-info-bg)",
+          border: "var(--status-info-border)",
+          label: "PREVIEW",
+        };
 
   return (
-    <header className="sticky top-0 z-30 bg-brand-800 text-white border-b border-brand-900">
-      <div className="mx-auto max-w-[1580px] px-5 py-3 flex flex-wrap items-center justify-between gap-3">
-        {/* Identity & Operational Mode */}
-        <div className="flex items-center gap-3">
+    <header
+      className="sticky top-0 z-30 border-b backdrop-blur-sm"
+      style={{
+        backgroundColor: "var(--surface)",
+        borderColor: "var(--border)",
+      }}
+    >
+      <div className="mx-auto max-w-[1560px] px-4 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-3">
+        {/* Identity, Readiness & Persistent Demo Marker */}
+        <div className="flex flex-wrap items-center gap-2.5">
           <div className="flex items-center gap-2">
-            <ShieldAlert className="h-5 w-5 text-brand-300" />
-            <span className="font-semibold tracking-tight text-white text-base">
-              PulseOps
+            <span
+              className="h-8 w-8 rounded-lg flex items-center justify-center border"
+              style={{
+                backgroundColor: "var(--accent-soft)",
+                borderColor: "var(--accent-border)",
+                color: "var(--accent)",
+              }}
+            >
+              <ShieldAlert className="h-4 w-4" aria-hidden="true" />
             </span>
+            <div>
+              <div
+                className="font-semibold tracking-tight text-[15px] leading-none"
+                style={{ color: "var(--text-primary)" }}
+              >
+                PulseOps
+              </div>
+              <div className="text-[11px] mt-0.5" style={{ color: "var(--text-muted)" }}>
+                Evidence Evaluation Console
+              </div>
+            </div>
           </div>
 
           <span
-            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[13px] tabular-nums font-semibold ${modeBadgeClass}`}
-            title={`Store: ${readyz?.db || "unknown"} | Reasoning Circuit: ${readyz?.llmCircuit || "unknown"}`}
+            className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[12px] font-semibold tabular-nums"
+            style={{
+              color: modeStyle.color,
+              backgroundColor: modeStyle.bg,
+              borderColor: modeStyle.border,
+            }}
+            title={`Store: ${readyz?.db || "unknown"} | Circuit: ${readyz?.llmCircuit || "unknown"}`}
           >
-            <span className={`h-2 w-2 rounded-full ${modeDotClass}`} />
-            {modeLabel}
-          </span>
-
-          <span className="hidden sm:inline-flex items-center gap-1.5 rounded-md border border-brand-700 bg-brand-900/70 px-2.5 py-1 text-[13px] text-brand-100 tabular-nums">
-            <Server className="h-3.5 w-3.5 text-brand-300" />
-            <span className="code-inline text-white">{readyz?.instanceId || "api-1"}</span>
+            <span
+              className="h-2 w-2 rounded-full"
+              style={{ backgroundColor: modeStyle.color }}
+              aria-hidden="true"
+            />
+            {modeStyle.label}
           </span>
 
           <span
-            className="hidden md:inline-flex items-center gap-1.5 rounded-md border border-brand-700 bg-brand-900/70 px-2.5 py-1 text-[13px] text-brand-100 tabular-nums"
-            title={readyz?.llmCircuit || "Reasoning engine"}
+            className="hidden sm:inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[12px] tabular-nums"
+            style={{
+              backgroundColor: "var(--surface-raised)",
+              borderColor: "var(--border)",
+              color: "var(--text-secondary)",
+            }}
           >
-            <Bot className="h-3.5 w-3.5 text-brand-300" />
-            <span className="code-inline text-white">{reasoningLabel}</span>
+            <Server className="h-3.5 w-3.5" style={{ color: "var(--accent)" }} aria-hidden="true" />
+            <span className="code-inline" style={{ color: "var(--text-primary)" }}>
+              {readyz?.instanceId || "api-1"}
+            </span>
           </span>
+
+          {showDemoBadge && (
+            <DemoBadge
+              label="Demo data"
+              title="Mock evaluation outputs and preview telemetry are synthetic demonstration data."
+            />
+          )}
         </div>
 
-        {/* Scenario Execution Controls */}
+        {/* Protected Operations Role, Theme Toggle, and Emergency Halt */}
         <div className="flex flex-wrap items-center gap-2">
-          <select
-            aria-label="Scenario selector"
-            value={selectedScenario}
-            onChange={(e) => setSelectedScenario(e.target.value)}
-            className="focus-ring rounded-lg border border-brand-700 bg-brand-900 px-3 py-1.5 text-sm text-white max-w-[320px]"
-          >
-            {Object.entries(groupedScenarios).map(([group, opts]) => (
-              <optgroup key={group} label={group}>
-                {opts.map((o) => (
-                  <option key={o.id} value={o.id}>
-                    {o.label}
-                  </option>
-                ))}
-              </optgroup>
-            ))}
-          </select>
-
-          <div
-            className="inline-flex rounded-lg border border-brand-700 bg-brand-900 p-0.5 text-[13px]"
-            role="group"
-            aria-label="Fixture specification reading"
-          >
-            <button
-              type="button"
-              onClick={() => setReadingMode("corrected")}
-              className={`focus-ring rounded-md px-2.5 py-1 transition-colors duration-150 ${
-                readingMode === "corrected"
-                  ? "bg-brand-700 text-white font-semibold"
-                  : "text-brand-100 hover:text-white"
-              }`}
+          <div className="flex items-center gap-1.5">
+            <label
+              htmlFor="operator-role-select"
+              className="hidden md:inline text-[12px] font-medium"
+              style={{ color: "var(--text-secondary)" }}
             >
-              Corrected
-            </button>
-            <button
-              type="button"
-              onClick={() => setReadingMode("part1")}
-              className={`focus-ring rounded-md px-2.5 py-1 transition-colors duration-150 ${
-                readingMode === "part1"
-                  ? "bg-brand-700 text-white font-semibold"
-                  : "text-brand-100 hover:text-white"
-              }`}
+              Protected role
+            </label>
+            <select
+              id="operator-role-select"
+              aria-label="Operator role for protected operations"
+              value={role}
+              onChange={(e) => onRoleChange(e.target.value)}
+              className="focus-ring rounded-lg border px-2.5 py-1.5 text-[13px]"
+              style={{
+                backgroundColor: "var(--surface-raised)",
+                borderColor: "var(--border)",
+                color: "var(--text-primary)",
+              }}
             >
-              Part I
-            </button>
+              {ROLES.map((r) => (
+                <option key={r} value={r}>
+                  {r}
+                </option>
+              ))}
+            </select>
           </div>
 
           <button
             type="button"
-            disabled={replaying}
-            onClick={() => onReplayScenario(selectedScenario, readingMode)}
-            className="focus-ring inline-flex items-center gap-1.5 rounded-lg bg-brand-700 border border-brand-500/40 px-3.5 py-1.5 text-sm font-medium text-white hover:bg-brand-600 disabled:opacity-50 transition-colors duration-150"
+            onClick={onToggleTheme}
+            aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+            className="focus-ring btn-secondary inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[13px]"
           >
-            <Play className="h-4 w-4" />
-            {replaying ? "Executing..." : "Execute Scenario"}
+            {theme === "dark" ? (
+              <Sun className="h-4 w-4" aria-hidden="true" />
+            ) : (
+              <Moon className="h-4 w-4" aria-hidden="true" />
+            )}
+            <span className="hidden xl:inline">{theme === "dark" ? "Light" : "Dark"}</span>
           </button>
-        </div>
-
-        {/* Role & Emergency Halt */}
-        <div className="flex items-center gap-2">
-          <select
-            aria-label="Operator role"
-            value={role}
-            onChange={(e) => onRoleChange(e.target.value)}
-            className="focus-ring rounded-lg border border-brand-700 bg-brand-900 px-3 py-1.5 text-sm text-white"
-          >
-            {ROLES.map((r) => (
-              <option key={r} value={r}>
-                Role: {r}
-              </option>
-            ))}
-          </select>
 
           {!confirmKill ? (
             <button
               type="button"
               onClick={() => (killActive ? onToggleKillSwitch(false) : setConfirmKill(true))}
-              className={`focus-ring inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-semibold transition-colors duration-150 ${
+              className="focus-ring inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[13px] font-semibold transition-colors"
+              style={
                 killActive
-                  ? "bg-[#B91C1C] text-white hover:bg-[#991B1B]"
-                  : "bg-[#FEE2E2] text-[#B91C1C] hover:bg-[#FECACA]"
-              }`}
+                  ? {
+                      backgroundColor: "var(--status-error)",
+                      borderColor: "var(--status-error)",
+                      color: "#0B1220",
+                    }
+                  : {
+                      backgroundColor: "var(--status-error-bg)",
+                      borderColor: "var(--status-error-border)",
+                      color: "var(--status-error)",
+                    }
+              }
             >
-              <Power className="h-4 w-4" />
-              {killActive ? "Autonomy Halted (L0) — Resume" : "Emergency Halt (L0)"}
+              <Power className="h-4 w-4" aria-hidden="true" />
+              <span>{killActive ? "Autonomy Halted (L0) — Resume" : "Emergency Halt (L0)"}</span>
             </button>
           ) : (
-            <div className="inline-flex items-center gap-2 rounded-lg border border-[#B91C1C]/40 bg-[#FEE2E2] px-3 py-1.5 text-[13px]">
-              <AlertOctagon className="h-4 w-4 text-[#B91C1C]" />
-              <span className="text-[#B91C1C] font-semibold">
-                Lock all incidents at L0?
+            <div
+              className="inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-[13px]"
+              style={{
+                backgroundColor: "var(--status-error-bg)",
+                borderColor: "var(--status-error-border)",
+              }}
+            >
+              <AlertOctagon
+                className="h-4 w-4 shrink-0"
+                style={{ color: "var(--status-error)" }}
+                aria-hidden="true"
+              />
+              <span className="font-semibold" style={{ color: "var(--status-error)" }}>
+                Lock all autonomy at L0?
               </span>
               <button
                 type="button"
@@ -211,14 +233,19 @@ export default function TopCommandBar({
                   setConfirmKill(false);
                   onToggleKillSwitch(true);
                 }}
-                className="focus-ring rounded bg-[#B91C1C] px-2.5 py-0.5 font-semibold text-white hover:bg-[#991B1B]"
+                className="focus-ring rounded px-2.5 py-0.5 font-semibold"
+                style={{
+                  backgroundColor: "var(--status-error)",
+                  color: "#0B1220",
+                }}
               >
                 Confirm
               </button>
               <button
                 type="button"
                 onClick={() => setConfirmKill(false)}
-                className="focus-ring rounded px-1.5 py-0.5 text-[#0B2540] font-medium hover:underline"
+                className="focus-ring rounded px-1.5 py-0.5 font-medium hover:underline"
+                style={{ color: "var(--text-primary)" }}
               >
                 Cancel
               </button>
@@ -227,24 +254,39 @@ export default function TopCommandBar({
         </div>
       </div>
 
-      {/* Section Navigation */}
-      <nav className="mx-auto max-w-[1580px] px-5 flex items-center gap-3 border-t border-brand-700/60">
-        {TABS.map((t) => {
-          const Icon = t.icon;
-          const active = activeTab === t.id;
+      {/* Primary Section Navigation */}
+      <nav
+        aria-label="Primary"
+        className="mx-auto max-w-[1560px] px-4 sm:px-5 flex items-center gap-1 overflow-x-auto border-t"
+        style={{ borderColor: "var(--border-subtle)" }}
+      >
+        {NAV_ITEMS.map((item) => {
+          const Icon = item.icon;
+          const active = activeTab === item.id;
           return (
             <button
-              key={t.id}
+              key={item.id}
               type="button"
-              onClick={() => onTabChange(t.id)}
-              className={`focus-ring inline-flex items-center gap-2 border-b-2 px-3 py-2.5 text-sm font-medium transition-colors duration-150 ${
-                active
-                  ? "border-brand-400 text-white"
-                  : "border-transparent text-brand-100 hover:text-white"
-              }`}
+              aria-current={active ? "page" : undefined}
+              onClick={() => onTabChange(item.id)}
+              className="focus-ring relative inline-flex items-center gap-2 px-3.5 py-2.5 text-[13px] font-medium whitespace-nowrap transition-colors"
+              style={{
+                color: active ? "var(--text-primary)" : "var(--text-secondary)",
+              }}
             >
-              <Icon className={`h-4 w-4 ${active ? "text-brand-400" : "text-brand-200"}`} />
-              {t.label}
+              <Icon
+                className="h-4 w-4 shrink-0"
+                style={{ color: active ? "var(--accent)" : "var(--text-muted)" }}
+                aria-hidden="true"
+              />
+              <span>{item.label}</span>
+              {active && (
+                <span
+                  aria-hidden="true"
+                  className="absolute inset-x-2 bottom-0 h-[2px] rounded-full"
+                  style={{ backgroundColor: "var(--accent)" }}
+                />
+              )}
             </button>
           );
         })}
