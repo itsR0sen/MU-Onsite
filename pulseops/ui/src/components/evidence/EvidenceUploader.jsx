@@ -53,6 +53,23 @@ export default function EvidenceUploader({ onAddFiles, onAddPastedText, validati
     setPasteLabel("");
   };
 
+  const handleIntakeKeyDown = (e) => {
+    const order = ["files", "paste"];
+    const idx = order.indexOf(intakeTab);
+    let next = null;
+    if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+      next = order[(idx + 1) % order.length];
+    } else if (e.key === "Home") {
+      next = order[0];
+    } else if (e.key === "End") {
+      next = order[order.length - 1];
+    }
+    if (!next) return;
+    e.preventDefault();
+    setIntakeTab(next);
+    document.getElementById(next === "files" ? filesTabId : pasteTabId)?.focus();
+  };
+
   return (
     <section className="card">
       <header className="card-header flex flex-wrap items-center justify-between gap-3">
@@ -69,6 +86,7 @@ export default function EvidenceUploader({ onAddFiles, onAddPastedText, validati
         <div
           role="tablist"
           aria-label="Evidence intake method"
+          onKeyDown={handleIntakeKeyDown}
           className="tablist-row rounded-lg border p-1"
           style={{
             backgroundColor: "var(--surface)",
@@ -79,6 +97,7 @@ export default function EvidenceUploader({ onAddFiles, onAddPastedText, validati
             id={filesTabId}
             type="button"
             role="tab"
+            tabIndex={intakeTab === "files" ? 0 : -1}
             aria-selected={intakeTab === "files"}
             onClick={() => setIntakeTab("files")}
             className="focus-ring inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[13px] font-medium transition-colors"
@@ -94,6 +113,7 @@ export default function EvidenceUploader({ onAddFiles, onAddPastedText, validati
             id={pasteTabId}
             type="button"
             role="tab"
+            tabIndex={intakeTab === "paste" ? 0 : -1}
             aria-selected={intakeTab === "paste"}
             onClick={() => setIntakeTab("paste")}
             className="focus-ring inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[13px] font-medium transition-colors"

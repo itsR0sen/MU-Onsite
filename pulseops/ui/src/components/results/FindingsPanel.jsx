@@ -335,6 +335,69 @@ export default function FindingsPanel({
                 </tbody>
               </table>
             </div>
+
+            {/* 4-Tier Multi-Window Burn Ladder */}
+            {sliSummary.tiers?.length > 0 && (
+              <div className="space-y-2">
+                <div className="text-sm font-semibold" style={{ color: "var(--text-primary)" }}>
+                  4-Tier Multi-Window Burn Ladder
+                </div>
+                <div className="overflow-x-auto rounded-lg border" style={{ borderColor: "var(--border)" }}>
+                  <table className="w-full text-left text-sm tabular-nums">
+                    <caption className="visually-hidden">
+                      Four-tier multi-window burn rate thresholds and evaluation outcomes
+                    </caption>
+                    <thead
+                      className="text-[12px]"
+                      style={{
+                        backgroundColor: "var(--surface-raised)",
+                        color: "var(--text-secondary)",
+                        borderBottom: "1px solid var(--border)",
+                      }}
+                    >
+                      <tr>
+                        <th scope="col" className="px-3.5 py-2 font-semibold">Tier</th>
+                        <th scope="col" className="px-3.5 py-2 font-semibold">Windows</th>
+                        <th scope="col" className="px-3.5 py-2 font-semibold text-right">Threshold</th>
+                        <th scope="col" className="px-3.5 py-2 font-semibold text-right">Long Burn</th>
+                        <th scope="col" className="px-3.5 py-2 font-semibold text-right">Short Burn</th>
+                        <th scope="col" className="px-3.5 py-2 font-semibold">Evaluation</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y" style={{ borderColor: "var(--border-subtle)" }}>
+                      {sliSummary.tiers.map((t) => (
+                        <tr key={t.tier}>
+                          <td className="px-3.5 py-2 font-medium" style={{ color: "var(--text-primary)" }}>
+                            Tier {t.tier}
+                          </td>
+                          <td className="px-3.5 py-2" style={{ color: "var(--text-secondary)" }}>
+                            {t.long} &amp; {t.short}
+                          </td>
+                          <td className="px-3.5 py-2 text-right" style={{ color: "var(--text-secondary)" }}>
+                            {t.threshold}x
+                          </td>
+                          <td className="px-3.5 py-2 text-right font-medium" style={{ color: "var(--text-primary)" }}>
+                            {t.longBurn}x
+                          </td>
+                          <td className="px-3.5 py-2 text-right font-medium" style={{ color: "var(--text-primary)" }}>
+                            {t.shortBurn}x
+                          </td>
+                          <td className="px-3.5 py-2">
+                            {t.fired ? (
+                              <StatusPill tone="error" label="Paging" />
+                            ) : t.shortOnlyFired ? (
+                              <StatusPill tone="warning" label="Short window only" />
+                            ) : (
+                              <StatusPill tone="success" label="In target" />
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
           </div>
         </section>
       )}

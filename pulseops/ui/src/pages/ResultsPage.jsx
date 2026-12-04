@@ -65,6 +65,20 @@ export default function ResultsPage() {
     setActiveSection("evidence");
   };
 
+  const handleMobileTabKeyDown = (e) => {
+    const idx = SECTIONS.findIndex((s) => s.id === activeSection);
+    let nextIdx = null;
+    if (e.key === "ArrowRight") nextIdx = (idx + 1) % SECTIONS.length;
+    else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + SECTIONS.length) % SECTIONS.length;
+    else if (e.key === "Home") nextIdx = 0;
+    else if (e.key === "End") nextIdx = SECTIONS.length - 1;
+    if (nextIdx === null) return;
+    e.preventDefault();
+    const nextSec = SECTIONS[nextIdx].id;
+    setActiveSection(nextSec);
+    document.getElementById(`${tabBaseId}-mobile-${nextSec}`)?.focus();
+  };
+
   if (!currentResult) {
     return (
       <div className="space-y-4">
@@ -140,6 +154,7 @@ export default function ResultsPage() {
       <div
         role="tablist"
         aria-label="Results sections"
+        onKeyDown={handleMobileTabKeyDown}
         className="lg:hidden tablist-row card p-1.5"
       >
         {SECTIONS.map((sec) => {
@@ -151,6 +166,7 @@ export default function ResultsPage() {
               id={`${tabBaseId}-mobile-${sec.id}`}
               type="button"
               role="tab"
+              tabIndex={selected ? 0 : -1}
               aria-selected={selected}
               onClick={() => setActiveSection(sec.id)}
               className="focus-ring inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-[13px] font-medium"

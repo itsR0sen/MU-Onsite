@@ -37,6 +37,26 @@ export default function EvidenceExplorer({
   const inspected =
     filtered.find((e) => e.id === selectedEvidenceId) || filtered[0] || null;
 
+  const selectCategory = (catId) => {
+    setActiveCategory(catId);
+    const first = evidence.find((e) => e.category === catId);
+    if (first) onSelectEvidence(first.id);
+  };
+
+  const handleCategoryKeyDown = (e) => {
+    const idx = CATEGORIES.findIndex((c) => c.id === activeCategory);
+    let nextIdx = null;
+    if (e.key === "ArrowRight") nextIdx = (idx + 1) % CATEGORIES.length;
+    else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + CATEGORIES.length) % CATEGORIES.length;
+    else if (e.key === "Home") nextIdx = 0;
+    else if (e.key === "End") nextIdx = CATEGORIES.length - 1;
+    if (nextIdx === null) return;
+    e.preventDefault();
+    const nextCat = CATEGORIES[nextIdx].id;
+    selectCategory(nextCat);
+    document.getElementById(`${baseId}-tab-${nextCat}`)?.focus();
+  };
+
   if (evidence.length === 0) {
     return (
       <EmptyState
@@ -60,6 +80,7 @@ export default function EvidenceExplorer({
         <div
           role="tablist"
           aria-label="Evidence categories"
+          onKeyDown={handleCategoryKeyDown}
           className="tablist-row rounded-lg border p-1"
           style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}
         >
@@ -73,12 +94,9 @@ export default function EvidenceExplorer({
                 id={`${baseId}-tab-${cat.id}`}
                 type="button"
                 role="tab"
+                tabIndex={selected ? 0 : -1}
                 aria-selected={selected}
-                onClick={() => {
-                  setActiveCategory(cat.id);
-                  const first = evidence.find((e) => e.category === cat.id);
-                  if (first) onSelectEvidence(first.id);
-                }}
+                onClick={() => selectCategory(cat.id)}
                 className="focus-ring inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[13px] font-medium transition-colors"
                 style={{
                   color: selected ? "var(--text-primary)" : "var(--text-secondary)",
