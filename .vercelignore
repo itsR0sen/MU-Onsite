@@ -1,0 +1,13 @@
+ign/
+.agents/
+docs/
+pulseops/fixtures/
+pulseops/stack/
+pulseops/tools/
+pulseops/tests/
+pulseops/docs/
+**/node_modules
+**/dist
+*.log
+.env
+.env.*

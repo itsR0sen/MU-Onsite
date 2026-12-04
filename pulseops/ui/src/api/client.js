@@ -1,5 +1,6 @@
 import { previewStore } from "./mockStore.js";
 
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || "/api").replace(/\/$/, "");
 let backendOnline = null; // null = unknown, true = live Express API, false = preview mode
 
 function buildError(status, payload) {
@@ -10,7 +11,7 @@ function buildError(status, payload) {
 }
 
 async function tryLiveFetch(path, { method = "GET", body, role = "SRE" } = {}) {
-  const res = await fetch(`/api${path}`, {
+  const res = await fetch(`${API_BASE}${path}`, {
     method,
     headers: {
       "Content-Type": "application/json",
@@ -20,19 +21,27 @@ async function tryLiveFetch(path, { method = "GET", body, role = "SRE" } = {}) {
     signal: AbortSignal.timeout(4000),
   });
 
+  const contentType = res.headers.get("content-type") || "";
   const text = await res.text();
   let json = null;
-  try {
-    json = text ? JSON.parse(text) : null;
-  } catch {
-    json = null;
+  if (contentType.includes("application/json") || text.trim().startsWith("{")) {
+    try {
+      json = text ? JSON.parse(text) : null;
+    } catch {
+      json = null;
+    }
   }
 
-  // Proxy 502/503/504 with non-JSON body means the Express backend isn't running yet
-  if ((res.status === 502 || res.status === 504 || (res.status === 500 && !json?.error))) {
+  // Non-JSON HTML (e.g. Vercel static 404/SPA fallback) or proxy 502/504/500 without structured { error }
+  if (!json && !res.ok && [404, 500, 502, 503, 504].includes(res.status)) {
     const proxyErr = new Error("Backend offline");
     proxyErr.isOffline = true;
     throw proxyErr;
+  }
+  if (contentType.includes("text/html")) {
+    const htmlErr = new Error("Backend unavailable (received HTML)");
+    htmlErr.isOffline = true;
+    throw htmlErr;
   }
 
   if (!res.ok) {
