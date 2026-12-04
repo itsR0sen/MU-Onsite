@@ -41,9 +41,23 @@ export default function VerifyCloseBar({ incident, onVerifyRecovery, onCloseInci
           </p>
         </div>
 
-        <div className="text-sm tabular-nums">
-          <span className="text-[#334155]">Error Budget Consumed: </span>
-          <span className="text-[#0B2540] font-semibold">{incident.budgetConsumedPct ?? 0}%</span>
+        <div className="flex flex-wrap items-center gap-3 text-sm tabular-nums">
+          <span
+            className={
+              incident.status === "RESOLVED" || incident.holdPeriodVerified
+                ? "badge ok"
+                : incident.status === "PLANNING"
+                ? "badge hold"
+                : "badge sev3"
+            }
+          >
+            {incident.status}
+            {incident.holdPeriodVerified && incident.status !== "RESOLVED" ? " · Hold Verified" : ""}
+          </span>
+          <div>
+            <span className="text-[#334155]">Error Budget Consumed: </span>
+            <span className="text-[#0B2540] font-semibold">{incident.budgetConsumedPct ?? 0}%</span>
+          </div>
         </div>
       </header>
 
@@ -70,6 +84,15 @@ export default function VerifyCloseBar({ incident, onVerifyRecovery, onCloseInci
           </div>
         </div>
 
+        {!incident.causeRemovedAt && incident.status !== "RESOLVED" && (
+          <div className="rounded-lg border border-brand-200 bg-brand-50 px-3.5 py-2 text-[13px] text-[#334155]">
+            <span className="font-semibold text-[#0B2540]">Prerequisite:</span> Execute an approved remediation action above first so{" "}
+            <span className="code-inline text-[#0B2540]">Cause Removed</span> is recorded, then click{" "}
+            <span className="font-semibold text-[#0B2540]">Record Hold Verification</span> →{" "}
+            <span className="font-semibold text-[#0B2540]">Close Incident</span>.
+          </div>
+        )}
+
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
           <div className="flex flex-wrap items-center gap-2">
             <button
@@ -79,7 +102,7 @@ export default function VerifyCloseBar({ incident, onVerifyRecovery, onCloseInci
               className="btn-primary focus-ring inline-flex items-center gap-1.5 px-3.5 py-1.5 text-sm disabled:opacity-50"
             >
               <CheckCircle2 className="h-4 w-4" />
-              Record Hold Verification
+              {incident.holdPeriodVerified ? "Hold Verified" : "Record Hold Verification"}
             </button>
             <button
               type="button"

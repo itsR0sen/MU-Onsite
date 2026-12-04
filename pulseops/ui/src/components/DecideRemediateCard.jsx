@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   AlertTriangle,
   Bot,
@@ -24,9 +24,13 @@ export default function DecideRemediateCard({
   const [editingPlan, setEditingPlan] = useState(false);
   const [editedTarget, setEditedTarget] = useState("");
   const [rationale, setRationale] = useState("");
-  const [lastKey, setLastKey] = useState("");
-  const [lastActionName, setLastActionName] = useState("");
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setEditingPlan(false);
+    setEditedTarget("");
+    setRationale("");
+  }, [incident?.id]);
 
   if (!incident) return null;
 
@@ -52,11 +56,9 @@ export default function DecideRemediateCard({
     }
   };
 
-  const handleExecute = async (actionItem, reuseKey = false) => {
+  const handleExecute = async (actionItem, overrideKey = null) => {
     setBusy(true);
-    const key = reuseKey && lastKey ? lastKey : `key-${incident.id}-${actionItem.action}-${Date.now()}`;
-    setLastKey(key);
-    setLastActionName(actionItem.action);
+    const key = overrideKey || `key-${incident.id}-${actionItem.action}-${Date.now()}`;
     try {
       await onExecuteAction(incident.id, {
         action: actionItem.action,
@@ -264,50 +266,55 @@ export default function DecideRemediateCard({
           )}
 
           <div className="divide-y divide-brand-100 rounded-lg border border-brand-200 bg-white">
-            {(incident.ladder || []).map((item) => (
-              <div key={item.id} className="p-3.5 flex flex-wrap items-center justify-between gap-3 text-sm">
-                <div className="space-y-1.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-semibold text-[#334155]">Step {item.step}</span>
-                    <span className="code-inline font-semibold text-[#0B2540]">{item.action}</span>
-                    <span className="rounded-full bg-brand-100 px-2.5 py-0.5 text-[13px] text-brand-700 font-medium">
-                      {item.idempotencyClass}
-                    </span>
-                    <span className="rounded-full bg-brand-100 px-2.5 py-0.5 text-[13px] text-brand-700 font-medium">
-                      {item.reversible ? "Reversible" : "Irreversible"}
-                    </span>
-                    <span className={item.requiresApproval ? "badge hold" : "badge ok"}>
-                      {item.autonomy} · {item.requiresApproval ? "Held for Approval" : "Guardrail Safe"}
-                    </span>
+            {(incident.ladder || []).map((item) => {
+              const executedAction = [...(actions || [])]
+                .reverse()
+                .find((a) => a.action === item.action && a.idempotencyKey);
+              return (
+                <div key={item.id} className="p-3.5 flex flex-wrap items-center justify-between gap-3 text-sm">
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-[#334155]">Step {item.step}</span>
+                      <span className="code-inline font-semibold text-[#0B2540]">{item.action}</span>
+                      <span className="rounded-full bg-brand-100 px-2.5 py-0.5 text-[13px] text-brand-700 font-medium">
+                        {item.idempotencyClass}
+                      </span>
+                      <span className="rounded-full bg-brand-100 px-2.5 py-0.5 text-[13px] text-brand-700 font-medium">
+                        {item.reversible ? "Reversible" : "Irreversible"}
+                      </span>
+                      <span className={item.requiresApproval ? "badge hold" : "badge ok"}>
+                        {item.autonomy} · {item.requiresApproval ? "Held for Approval" : "Guardrail Safe"}
+                      </span>
+                    </div>
+                    <div className="code-inline text-[#334155]">{item.target}</div>
                   </div>
-                  <div className="code-inline text-[#334155]">{item.target}</div>
-                </div>
 
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => handleExecute(item, false)}
-                    className="btn-primary focus-ring inline-flex items-center gap-1.5 px-3.5 py-1.5 text-sm disabled:opacity-50"
-                  >
-                    <Play className="h-3.5 w-3.5" />
-                    Execute
-                  </button>
-                  {lastKey && lastActionName === item.action && (
+                  <div className="flex items-center gap-2">
                     <button
                       type="button"
                       disabled={busy}
-                      onClick={() => handleExecute(item, true)}
-                      title={`Replay idempotencyKey: ${lastKey}`}
-                      className="focus-ring inline-flex items-center gap-1.5 rounded-lg border border-[#B45309]/40 bg-[#FEF3C7] px-3 py-1.5 text-sm font-semibold text-[#B45309] hover:bg-[#FDE68A] disabled:opacity-50"
+                      onClick={() => handleExecute(item)}
+                      className="btn-primary focus-ring inline-flex items-center gap-1.5 px-3.5 py-1.5 text-sm disabled:opacity-50"
                     >
-                      <RefreshCw className="h-3.5 w-3.5" />
-                      Replay Idempotency Key
+                      <Play className="h-3.5 w-3.5" />
+                      Execute
                     </button>
-                  )}
+                    {executedAction && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => handleExecute(item, executedAction.idempotencyKey)}
+                        title={`Replay idempotencyKey: ${executedAction.idempotencyKey}`}
+                        className="focus-ring inline-flex items-center gap-1.5 rounded-lg border border-[#B45309]/40 bg-[#FEF3C7] px-3 py-1.5 text-sm font-semibold text-[#B45309] hover:bg-[#FDE68A] disabled:opacity-50"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" />
+                        Replay Idempotency Key
+                      </button>
+                    )}
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
           {actions?.length > 0 && (

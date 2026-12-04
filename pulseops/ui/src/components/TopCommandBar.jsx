@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import {
   Activity,
   AlertOctagon,
+  Bot,
   HeartPulse,
   Layers,
   Play,
@@ -43,6 +44,14 @@ export default function TopCommandBar({
 
   const mode = readyz?.mode || "PREVIEW";
   const killActive = Boolean(readyz?.killSwitch);
+  const reasoningLabel =
+    mode === "PREVIEW"
+      ? "Preview"
+      : readyz?.reasoningAdapter === "llm"
+      ? mode === "DEGRADED"
+        ? "LLM Fallback"
+        : `LLM: ${readyz?.llmModel || "ollama"}`
+      : "Rules";
 
   const modeBadgeClass =
     mode === "LIVE"
@@ -88,6 +97,14 @@ export default function TopCommandBar({
           <span className="hidden sm:inline-flex items-center gap-1.5 rounded-md border border-brand-700 bg-brand-900/70 px-2.5 py-1 text-[13px] text-brand-100 tabular-nums">
             <Server className="h-3.5 w-3.5 text-brand-300" />
             <span className="code-inline text-white">{readyz?.instanceId || "api-1"}</span>
+          </span>
+
+          <span
+            className="hidden md:inline-flex items-center gap-1.5 rounded-md border border-brand-700 bg-brand-900/70 px-2.5 py-1 text-[13px] text-brand-100 tabular-nums"
+            title={readyz?.llmCircuit || "Reasoning engine"}
+          >
+            <Bot className="h-3.5 w-3.5 text-brand-300" />
+            <span className="code-inline text-white">{reasoningLabel}</span>
           </span>
         </div>
 

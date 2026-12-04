@@ -11,6 +11,8 @@
     "test:arch": "node --test tests/unit/architecture.test.js",
     "test:fixtures": "python3 tools/check_fixtures.py && python3 tests/check_cases.py",
     "start:api": "node api/server.js",
+    "start:api:gemini": "REASONING_ADAPTER=llm LLM_PROVIDER=gemini LLM_MODEL=gemini-3.5-flash-lite node api/server.js",
+    "start:api:ollama": "REASONING_ADAPTER=llm LLM_PROVIDER=ollama LLM_MODEL=qwen2.5:3b LLM_ENDPOINT=http://127.0.0.1:11434 LLM_TIMEOUT_MS=30000 node api/server.js",
     "start:worker": "node worker/main.js"
   },
   "dependencies": {

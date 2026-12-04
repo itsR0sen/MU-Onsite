@@ -202,6 +202,9 @@ export function evaluateSli(observations, sloConfigInput = DEFAULT_SLO_CONFIG, o
       ? Number((rawTotal / (rawTotal - retryTotal)).toFixed(2))
       : 1.0;
 
+  const windowBudgetFraction = windowMinutes / Math.max(1, sloConfig.windowDays * 24 * 60);
+  const budgetRemainingPct = Number(Math.max(0, 100 - burnShort * windowBudgetFraction * 100).toFixed(2));
+
   return {
     objective,
     windowDays: sloConfig.windowDays,
@@ -215,6 +218,7 @@ export function evaluateSli(observations, sloConfigInput = DEFAULT_SLO_CONFIG, o
     userVisibleSli,
     burn5m: Number(burnShort.toFixed(2)),
     burn1hCleanPrior: Number(burn1hCleanPrior.toFixed(2)),
+    budgetRemainingPct,
     cleanPriorAssumption:
       windowMinutes === 5
         ? `5m fixture assumes clean prior 55m: 1h burn = ${(userVisibleErrorRate * 100).toFixed(2)}% x (5/60) / ${(errorBudgetAllowance * 100).toFixed(2)}% = ${burn1hCleanPrior.toFixed(1)}x`

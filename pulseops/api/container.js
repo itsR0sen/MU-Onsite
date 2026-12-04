@@ -62,13 +62,22 @@ export function createContainer(overrides = {}) {
   assertPortContract("AuditStore", store);
 
   const reasoningMode = overrides.reasoningAdapter || process.env.REASONING_ADAPTER || rawAgent.reasoning?.adapter || "rules";
+  const provider = process.env.LLM_PROVIDER || rawAgent.reasoning?.llm?.provider || "ollama";
+  const rawModel = rawAgent.reasoning?.llm?.model;
+  const configuredModel = rawModel && rawModel !== "CHANGE_ME" ? rawModel : undefined;
+  const configuredEndpoint =
+    process.env.LLM_ENDPOINT ||
+    (provider === "ollama" ? rawAgent.reasoning?.llm?.endpoint : undefined);
   const reasoning =
     overrides.reasoning ||
     (reasoningMode === "llm"
       ? createReasoningLlmAdapter({
-          provider: process.env.LLM_PROVIDER || rawAgent.reasoning?.llm?.provider,
-          model: process.env.LLM_MODEL || rawAgent.reasoning?.llm?.model,
-          endpoint: process.env.LLM_ENDPOINT || rawAgent.reasoning?.llm?.endpoint,
+          provider,
+          model: process.env.LLM_MODEL || configuredModel,
+          endpoint: configuredEndpoint,
+          timeoutMs: process.env.LLM_TIMEOUT_MS
+            ? Number(process.env.LLM_TIMEOUT_MS)
+            : (rawAgent.reasoning?.llm?.timeout_seconds ?? 30) * 1000,
         })
       : reasoningMode === "fault"
       ? createReasoningFaultAdapter()

@@ -74,6 +74,12 @@ export default function App() {
     return () => clearInterval(timer);
   }, []);
 
+  useEffect(() => {
+    if (activeTab === "health") {
+      api.getMetaHealth().then(setMetaHealth).catch(() => {});
+    }
+  }, [activeTab]);
+
   const handleError = (err) => {
     const p = err?.payload;
     setFeedback({
@@ -91,7 +97,11 @@ export default function App() {
   const handleSelectIncident = async (id) => {
     setSelectedId(id);
     setFeedback(null);
-    await refreshSelected(id);
+    try {
+      await refreshSelected(id);
+    } catch (err) {
+      handleError(err);
+    }
   };
 
   const handleReplayScenario = async (scenarioId, readingMode) => {
@@ -256,10 +266,10 @@ export default function App() {
         {feedback && (
           <div
             role="status"
-            className={`rounded-lg border px-4 py-3 flex items-start justify-between gap-3 text-sm ${
+            className={`fixed bottom-5 right-5 z-50 max-w-xl shadow-xl rounded-lg border px-4 py-3 flex items-start justify-between gap-3 text-sm ${
               feedback.kind === "error"
-                ? "border-[#B91C1C]/35 bg-[#FEE2E2] text-[#B91C1C]"
-                : "border-[#15803D]/35 bg-[#DCFCE7] text-[#15803D]"
+                ? "border-[#B91C1C]/45 bg-[#FEE2E2] text-[#B91C1C]"
+                : "border-[#15803D]/45 bg-[#DCFCE7] text-[#15803D]"
             }`}
           >
             <div className="flex items-start gap-2.5">

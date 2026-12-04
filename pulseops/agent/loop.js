@@ -22,12 +22,15 @@ export async function runBoundedAgent({
   store,
   toolRegistry,
   reasoningPort,
+  llmMeta = null,
+  degradedReason = null,
   agentConfig = DEFAULT_AGENT_CONFIG,
   currentAutonomy = "L1",
 }) {
   const budget = createBudgetGuardrail(agentConfig.budgets);
   const steps = [];
   let stepNum = 0;
+  let llmDecision = null;
 
   async function isKillSwitchActive() {
     if (!store?.getPlatformState) return false;
@@ -196,6 +199,7 @@ export async function runBoundedAgent({
       escalated,
       reason: "FAULT_ADAPTER_ESCALATED",
       steps,
+      llmDecision,
     };
   }
 
@@ -220,28 +224,125 @@ export async function runBoundedAgent({
     return { halted: true, escalated: false, reason: "KILL_SWITCH_ACTIVE", steps };
   }
 
-  const evidenceIds = (attribution?.evidence || []).map((e) => e.id);
-  const attrProposal = {
-    action: "propose_attribution",
-    objectKind: attribution?.objectKind || "Unknown",
-    objectName: attribution?.objectName || "unknown",
-    field: attribution?.field || "unknown",
-    evidence: evidenceIds,
-  };
-  const outVerdict = runOutputGuardrail(attrProposal, { validEvidenceIds });
-  budget.checkStepBudget(940);
-  await pushStep({
-    phase: "ATTRIBUTE",
-    tool: "propose_attribution",
-    args: attrProposal,
-    result:
-      attribution?.status === "NEEDS_REVIEW"
-        ? `Declined to guess (${incidentId} -> NEEDS_REVIEW)`
-        : `Attributed ${incidentId} to ${attribution?.objectKind}/${attribution?.objectName}`,
-    guardrail: { name: outVerdict.guardrail, passed: outVerdict.passed, reason: outVerdict.reason },
-    durationMs: 540,
-    tokens: 940,
-  });
+  if (reasoningPort?.name === "llm" && llmMeta) {
+    if (llmMeta.fallback === true) {
+      await pushStep({
+        phase: "ATTRIBUTE",
+        tool: "propose_attribution",
+        args: { provider: llmMeta.provider, model: llmMeta.model },
+        result: "LLM unreachable -> deterministic rules fallback active",
+        guardrail: {
+          name: "CircuitBreakerFallback",
+          passed: true,
+          reason: degradedReason || llmMeta.error || "LLM unreachable; rules fallback active",
+        },
+        durationMs: llmMeta.latencyMs || 50,
+        tokens: 0,
+      });
+      llmDecision = {
+        accepted: false,
+        guardrailPassed: true,
+        fallback: true,
+        rejectedBy: null,
+        reason: degradedReason || llmMeta.error || "LLM unreachable; rules fallback active",
+        proposal: null,
+        summary: null,
+      };
+    } else {
+      const outCheck = runOutputGuardrail(llmMeta.rawOutput ?? "", { validEvidenceIds });
+      if (!outCheck.passed) {
+        budget.checkStepBudget(llmMeta.tokens || 850);
+        await pushStep({
+          phase: "ATTRIBUTE",
+          tool: "propose_attribution",
+          args: { model: llmMeta.model, rawOutput: String(llmMeta.rawOutput || "").slice(0, 600) },
+          result: "REJECTED live LLM output -> deterministic rules fallback preserved",
+          guardrail: { name: outCheck.guardrail, passed: false, reason: outCheck.reason },
+          durationMs: llmMeta.latencyMs || 400,
+          tokens: llmMeta.tokens || 850,
+        });
+        llmDecision = {
+          accepted: false,
+          guardrailPassed: false,
+          fallback: false,
+          rejectedBy: outCheck.guardrail,
+          reason: outCheck.reason,
+          proposal: null,
+          summary: null,
+        };
+      } else {
+        const policyCheck = runPolicyGuardrail(outCheck.parsed, { toolRegistry, currentAutonomy });
+        if (!policyCheck.passed) {
+          budget.checkStepBudget(llmMeta.tokens || 850);
+          await pushStep({
+            phase: "ATTRIBUTE",
+            tool: outCheck.parsed.action || "propose_attribution",
+            args: outCheck.parsed,
+            result: "REJECTED live LLM output -> deterministic rules fallback preserved",
+            guardrail: { name: policyCheck.guardrail, passed: false, reason: policyCheck.reason },
+            durationMs: llmMeta.latencyMs || 400,
+            tokens: llmMeta.tokens || 850,
+          });
+          llmDecision = {
+            accepted: false,
+            guardrailPassed: false,
+            fallback: false,
+            rejectedBy: policyCheck.guardrail,
+            reason: policyCheck.reason,
+            proposal: null,
+            summary: null,
+          };
+        } else {
+          budget.checkStepBudget(llmMeta.tokens || 850);
+          await pushStep({
+            phase: "ATTRIBUTE",
+            tool: outCheck.parsed.action || "propose_attribution",
+            args: outCheck.parsed,
+            result: "Live LLM proposal verified (5/5 guardrails passed)",
+            guardrail: {
+              name: "OutputSchemaGuardrail",
+              passed: true,
+              reason: "Live LLM JSON schema, evidence IDs, uncertainty rules, and policy verified",
+            },
+            durationMs: llmMeta.latencyMs || 400,
+            tokens: llmMeta.tokens || 850,
+          });
+          llmDecision = {
+            accepted: true,
+            guardrailPassed: true,
+            fallback: false,
+            rejectedBy: null,
+            reason: "Live LLM JSON proposal passed all 5 guardrails",
+            proposal: outCheck.parsed,
+            summary: outCheck.parsed.summary || outCheck.parsed.note || null,
+          };
+        }
+      }
+    }
+  } else {
+    const evidenceIds = (attribution?.evidence || []).map((e) => e.id);
+    const attrProposal = {
+      action: "propose_attribution",
+      objectKind: attribution?.objectKind || "Unknown",
+      objectName: attribution?.objectName || "unknown",
+      field: attribution?.field || "unknown",
+      evidence: evidenceIds,
+    };
+    const outVerdict = runOutputGuardrail(attrProposal, { validEvidenceIds });
+    budget.checkStepBudget(940);
+    await pushStep({
+      phase: "ATTRIBUTE",
+      tool: "propose_attribution",
+      args: attrProposal,
+      result:
+        attribution?.status === "NEEDS_REVIEW"
+          ? `Declined to guess (${incidentId} -> NEEDS_REVIEW)`
+          : `Attributed ${incidentId} to ${attribution?.objectKind}/${attribution?.objectName}`,
+      guardrail: { name: outVerdict.guardrail, passed: outVerdict.passed, reason: outVerdict.reason },
+      durationMs: 540,
+      tokens: 940,
+    });
+  }
 
   budget.checkStepBudget(460);
   await pushStep({
@@ -269,5 +370,6 @@ export async function runBoundedAgent({
     escalated: Boolean(safetySummary?.shouldEscalate),
     reason: null,
     steps,
+    llmDecision,
   };
 }

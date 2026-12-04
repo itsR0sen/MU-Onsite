@@ -24,6 +24,11 @@ services:
       INSTANCE_ID: "api-1"
       DATABASE_URL: "postgres://${POSTGRES_USER:-pulseops}:${POSTGRES_PASSWORD:-pulseops}@postgres:5432/${POSTGRES_DB:-pulseops}"
       REASONING_ADAPTER: "${REASONING_ADAPTER:-rules}"
+      LLM_PROVIDER: "${LLM_PROVIDER:-ollama}"
+      LLM_MODEL: "${LLM_MODEL:-qwen2.5:3b}"
+      LLM_ENDPOINT: "${LLM_ENDPOINT:-http://host.docker.internal:11434}"
+      LLM_API_KEY: "${LLM_API_KEY:-}"
+      LLM_TIMEOUT_MS: "${LLM_TIMEOUT_MS:-30000}"
       REMEDIATION_ADAPTER: "${REMEDIATION_ADAPTER:-sim}"
       OUTBOX_ASYNC: "${OUTBOX_ASYNC:-true}"
     depends_on:
@@ -38,6 +43,11 @@ services:
       INSTANCE_ID: "api-2"
       DATABASE_URL: "postgres://${POSTGRES_USER:-pulseops}:${POSTGRES_PASSWORD:-pulseops}@postgres:5432/${POSTGRES_DB:-pulseops}"
       REASONING_ADAPTER: "${REASONING_ADAPTER:-rules}"
+      LLM_PROVIDER: "${LLM_PROVIDER:-ollama}"
+      LLM_MODEL: "${LLM_MODEL:-qwen2.5:3b}"
+      LLM_ENDPOINT: "${LLM_ENDPOINT:-http://host.docker.internal:11434}"
+      LLM_API_KEY: "${LLM_API_KEY:-}"
+      LLM_TIMEOUT_MS: "${LLM_TIMEOUT_MS:-30000}"
       REMEDIATION_ADAPTER: "${REMEDIATION_ADAPTER:-sim}"
       OUTBOX_ASYNC: "${OUTBOX_ASYNC:-true}"
     depends_on:

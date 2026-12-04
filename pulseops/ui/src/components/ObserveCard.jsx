@@ -26,6 +26,10 @@ export default function ObserveCard({ incident, sloConfig, onUpdateObjective, on
     }
   }, [sloConfig?.objective]);
 
+  useEffect(() => {
+    setExportOutput(null);
+  }, [incident?.id]);
+
   if (!sli) return null;
 
   const handleApplyObjective = async (pctValue) => {
@@ -40,8 +44,12 @@ export default function ObserveCard({ incident, sloConfig, onUpdateObjective, on
   };
 
   const handleExport = async (format) => {
-    const content = await onExportSlo(format);
-    setExportOutput({ format, content });
+    try {
+      const content = await onExportSlo(format);
+      setExportOutput({ format, content });
+    } catch (err) {
+      setExportOutput({ format, content: `Export failed: ${err?.message || "unknown error"}` });
+    }
   };
 
   const tier1Threshold = 14.4;
@@ -367,32 +375,12 @@ export default function ObserveCard({ incident, sloConfig, onUpdateObjective, on
           </div>
         </div>
 
-        {/* Part II 72h Evaluator Signals & Export */}
+        {/* Part II 72h Evaluator Signals */}
         {incident.part2Signals && (
           <div className="border-t border-brand-200 pt-3.5 space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-sm font-semibold text-[#0B2540]">
-                72-Hour Continuous Counter Evaluation (R8)
-              </span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleExport("openslo")}
-                  className="focus-ring inline-flex items-center gap-1.5 rounded-lg border border-brand-700 px-3 py-1 text-[13px] font-medium text-brand-700 hover:bg-brand-50"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  Export OpenSLO YAML
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleExport("prometheus")}
-                  className="focus-ring inline-flex items-center gap-1.5 rounded-lg border border-brand-700 px-3 py-1 text-[13px] font-medium text-brand-700 hover:bg-brand-50"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  Export Prometheus Rules
-                </button>
-              </div>
-            </div>
+            <span className="text-sm font-semibold text-[#0B2540]">
+              72-Hour Continuous Counter Evaluation (R8)
+            </span>
             <div className="flex flex-wrap gap-2">
               <span className="badge sev3">
                 Counter Resets: {incident.part2Signals.counterResets} (Prometheus increase())
@@ -411,26 +399,53 @@ export default function ObserveCard({ incident, sloConfig, onUpdateObjective, on
                 Low-Traffic Guard: {incident.part2Signals.lowTrafficGuard}
               </span>
             </div>
-
-            {exportOutput && (
-              <div className="rounded-lg border border-brand-200 bg-brand-50 p-3">
-                <div className="flex items-center justify-between text-[13px] font-medium text-[#334155] mb-1.5">
-                  <span>Exported Specification ({exportOutput.format})</span>
-                  <button
-                    type="button"
-                    onClick={() => setExportOutput(null)}
-                    className="text-brand-700 font-semibold hover:underline"
-                  >
-                    Dismiss
-                  </button>
-                </div>
-                <pre className="code-block overflow-x-auto text-[#0B2540]">
-                  {exportOutput.content}
-                </pre>
-              </div>
-            )}
           </div>
         )}
+
+        {/* Always-available OpenSLO & Prometheus Export */}
+        <div className="border-t border-brand-200 pt-3.5 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-sm font-semibold text-[#0B2540]">
+              Policy &amp; Alerting Specification Export
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => handleExport("openslo")}
+                className="focus-ring inline-flex items-center gap-1.5 rounded-lg border border-brand-700 px-3 py-1 text-[13px] font-medium text-brand-700 hover:bg-brand-50"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Export OpenSLO YAML
+              </button>
+              <button
+                type="button"
+                onClick={() => handleExport("prometheus")}
+                className="focus-ring inline-flex items-center gap-1.5 rounded-lg border border-brand-700 px-3 py-1 text-[13px] font-medium text-brand-700 hover:bg-brand-50"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Export Prometheus Rules
+              </button>
+            </div>
+          </div>
+
+          {exportOutput && (
+            <div className="rounded-lg border border-brand-200 bg-brand-50 p-3">
+              <div className="flex items-center justify-between text-[13px] font-medium text-[#334155] mb-1.5">
+                <span>Exported Specification ({exportOutput.format})</span>
+                <button
+                  type="button"
+                  onClick={() => setExportOutput(null)}
+                  className="text-brand-700 font-semibold hover:underline"
+                >
+                  Dismiss
+                </button>
+              </div>
+              <pre className="code-block overflow-x-auto text-[#0B2540]">
+                {exportOutput.content}
+              </pre>
+            </div>
+          )}
+        </div>
       </div>
     </section>
   );

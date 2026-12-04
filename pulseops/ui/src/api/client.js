@@ -10,7 +10,7 @@ function buildError(status, payload) {
   return err;
 }
 
-async function tryLiveFetch(path, { method = "GET", body, role = "SRE" } = {}) {
+async function tryLiveFetch(path, { method = "GET", body, role = "SRE", timeoutMs = 4000 } = {}) {
   const res = await fetch(`${API_BASE}${path}`, {
     method,
     headers: {
@@ -18,7 +18,7 @@ async function tryLiveFetch(path, { method = "GET", body, role = "SRE" } = {}) {
       "X-Actor-Role": role,
     },
     body: body !== undefined ? JSON.stringify(body) : undefined,
-    signal: AbortSignal.timeout(4000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
 
   const contentType = res.headers.get("content-type") || "";
@@ -56,10 +56,14 @@ async function callWithFallback(path, options, previewFn) {
   if (backendOnline === false) {
     return previewFn();
   }
+  const isMutation = Boolean(options?.method && options.method !== "GET");
   try {
     return await tryLiveFetch(path, options);
   } catch (err) {
     if (err?.isOffline || err?.name === "TypeError" || err?.name === "TimeoutError" || err?.name === "AbortError") {
+      if (backendOnline === true && isMutation) {
+        throw err;
+      }
       backendOnline = false;
       return previewFn();
     }
@@ -85,8 +89,10 @@ export const api = {
   exportSlo: (format) =>
     callWithFallback(`/slo/export?format=${encodeURIComponent(format)}`, {}, () => previewStore.exportSlo(format)),
   replayScenario: (id, readingMode, role) =>
-    callWithFallback(`/scenarios/${encodeURIComponent(id)}/replay`, { method: "POST", body: { readingMode }, role }, () =>
-      previewStore.replayScenario(id, { readingMode })
+    callWithFallback(
+      `/scenarios/${encodeURIComponent(id)}/replay`,
+      { method: "POST", body: { readingMode }, role, timeoutMs: 45000 },
+      () => previewStore.replayScenario(id, { readingMode })
     ),
   listIncidents: () => callWithFallback("/incidents", {}, () => ({ incidents: previewStore.listIncidents() })),
   getIncident: (id) => callWithFallback(`/incidents/${encodeURIComponent(id)}`, {}, () => previewStore.getIncident(id)),

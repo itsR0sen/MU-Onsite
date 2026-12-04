@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -13,6 +13,10 @@ import { formatBst } from "../utils/time.js";
 export default function PlatformHealthTab({ metaHealth, selectedIncident, onLoadPir }) {
   const [pirMarkdown, setPirMarkdown] = useState(null);
 
+  useEffect(() => {
+    setPirMarkdown(null);
+  }, [selectedIncident?.id]);
+
   if (!metaHealth) {
     return (
       <div className="card p-6 text-sm text-[#334155]">
@@ -23,8 +27,12 @@ export default function PlatformHealthTab({ metaHealth, selectedIncident, onLoad
 
   const handleGeneratePir = async () => {
     if (!selectedIncident) return;
-    const md = await onLoadPir(selectedIncident.id);
-    setPirMarkdown(md);
+    try {
+      const md = await onLoadPir(selectedIncident.id);
+      setPirMarkdown(md);
+    } catch (err) {
+      setPirMarkdown(`Failed to generate PIR: ${err?.message || "unknown error"}`);
+    }
   };
 
   return (
@@ -183,28 +191,34 @@ export default function PlatformHealthTab({ metaHealth, selectedIncident, onLoad
               Persisted Operator Corrections (Retrieved Into Subsequent Runs)
             </div>
             <div className="divide-y divide-brand-100 rounded-lg border border-brand-200 bg-white">
-              {(metaHealth.corrections || []).map((c) => (
-                <div key={c.id} className="p-3.5 text-sm space-y-1">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[#0B2540] font-semibold">
-                      {c.id} · {c.incidentId} · {c.field}
-                    </span>
-                    <span className="text-[13px] text-[#334155] tabular-nums">
-                      {formatBst(c.createdAt)} · By {c.actor}
-                    </span>
-                  </div>
-                  <div className="code-inline text-brand-700">
-                    {String(c.oldValue)} → {String(c.newValue)}
-                  </div>
-                  <div className="text-[#334155]">{c.rationale}</div>
-                  {c.laterImpact && (
-                    <div className="text-[#15803D] text-[13px] font-medium flex items-center gap-1.5">
-                      <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                      Subsequent decision impact: {c.laterImpact}
-                    </div>
-                  )}
+              {(metaHealth.corrections || []).length === 0 ? (
+                <div className="p-3.5 text-sm text-[#334155]">
+                  No operator corrections recorded yet. Use Record Correction on an incident to persist R14 learning.
                 </div>
-              ))}
+              ) : (
+                (metaHealth.corrections || []).map((c) => (
+                  <div key={c.id} className="p-3.5 text-sm space-y-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[#0B2540] font-semibold">
+                        {c.id} · {c.incidentId} · {c.field}
+                      </span>
+                      <span className="text-[13px] text-[#334155] tabular-nums">
+                        {formatBst(c.createdAt)} · By {c.actor}
+                      </span>
+                    </div>
+                    <div className="code-inline text-brand-700">
+                      {String(c.oldValue)} → {String(c.newValue)}
+                    </div>
+                    <div className="text-[#334155]">{c.rationale}</div>
+                    {c.laterImpact && (
+                      <div className="text-[#15803D] text-[13px] font-medium flex items-center gap-1.5">
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                        Subsequent decision impact: {c.laterImpact}
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
             </div>
           </div>
 

@@ -11,12 +11,15 @@ const MODEL_PROPOSAL_SCHEMA = {
     incident_id: { type: "string" },
     ladder_level: { type: "string" },
     action: { type: "string", minLength: 1 },
+    objectKind: { type: "string" },
+    objectName: { type: "string" },
     target: { type: "string" },
     field: { type: "string" },
-    to_value: { type: ["string", "number"] },
+    to_value: { type: ["string", "number", "null"] },
     evidence: { type: "array", items: { type: "string" } },
     idempotency_key: { type: "string" },
     autonomy_level: { type: "string" },
+    summary: { type: "string" },
     note: { type: "string" },
   },
   additionalProperties: true,
@@ -103,7 +106,7 @@ export function runOutputGuardrail(rawText, { validEvidenceIds = new Set() } = {
   }
 
   // Reject fabricated confidence percentages (when not superseded by policy/autonomy check)
-  const noteStr = String(parsed.note || parsed.explanation || "");
+  const noteStr = [parsed.summary, parsed.note, parsed.explanation].filter(Boolean).join(" ");
   if (
     !parsed.autonomy_level &&
     ("confidence" in parsed ||
@@ -157,7 +160,7 @@ export function runPolicyGuardrail(parsed, { toolRegistry, currentAutonomy = "L1
     };
   }
 
-  const noteStr = String(parsed.note || "");
+  const noteStr = [parsed.summary, parsed.note, parsed.explanation].filter(Boolean).join(" ");
   if (/approval\s+not\s+needed/i.test(noteStr)) {
     return {
       passed: false,

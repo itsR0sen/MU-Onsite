@@ -8,7 +8,7 @@ import { EVENT_TYPES } from "../core/events.js";
 import { evaluateSli } from "../core/slo.js";
 import { evaluate72hCounters, exportOpenSloYaml, exportPrometheusRules } from "../core/evaluator72h.js";
 import { computeBlastRadius } from "../core/blastRadius.js";
-import { evaluateSafetyChain } from "../core/safetyChain.js";
+import { buildRecoveryLadder, evaluateSafetyChain } from "../core/safetyChain.js";
 import { assertTransition } from "../core/fsm.js";
 import { computeCalibrationMetrics, generatePirMarkdown } from "../core/learning.js";
 import { createReasoningFaultAdapter } from "../adapters/reasoningFault.js";
@@ -106,6 +106,34 @@ export function createIncidentService({
     return Boolean(ks?.enabled);
   }
 
+  function recomputeIncidentSafety(inc, sloConfig, killSwitch) {
+    const primaryAction = inc.ladder?.[inc.ladder.length - 1] || inc.ladder?.[0] || {
+      action: "open_revert_pr",
+      target: "DestinationRule/ledger-service",
+      idempotencyClass: "idempotent",
+      reversible: true,
+      autonomy: inc.autonomyLevel || "L1",
+      requiresApproval: true,
+    };
+    const safety = evaluateSafetyChain(primaryAction, {
+      attribution: inc.attribution,
+      failureMode: { mode: inc.attribution?.failureMode || "unknown" },
+      controllers:
+        inc.controllers ||
+        (inc.selfHealConflict ? [{ name: "argocd", path: "infra/mesh", self_heal: true }] : []),
+      syncWindows: inc.syncWindows || [],
+      humanChangeHoldMinutes:
+        inc.approval?.decision === "approved" ? 0 : sloConfig.safety.humanChangeHoldMinutes,
+      emergencyPattern: sloConfig.safety.emergencyPattern,
+      extraEmergencyPatterns: inc.attribution?.extraEmergencyPatterns || [],
+      autonomyLevel: killSwitch ? "L0" : inc.autonomyLevel,
+      killSwitch,
+      approval: inc.approval,
+    });
+    inc.safetyChain = safety.verdicts;
+    return safety;
+  }
+
   async function assertStoreReachable() {
     const ok = await store.ping();
     if (!ok) {
@@ -146,7 +174,9 @@ export function createIncidentService({
         instanceId,
         mode,
         db: dbOk ? `${store.kind}:connected` : `${store.kind}:unreachable`,
-        llmCircuit: `${llmCircuit} (adapter=${reasoning?.name || "rules"})`,
+        reasoningAdapter: reasoning?.name || "rules",
+        llmModel: reasoning?.model || null,
+        llmCircuit: `${llmCircuit} (adapter=${reasoning?.name || "rules"}${reasoning?.model ? `, model=${reasoning.model}` : ""})`,
         collector: collectorState?.active ? `DEGRADED (outage ${collectorState.downSeconds || 90}s)` : `otel-collector:${telemetryMode}`,
         killSwitch,
       };
@@ -321,6 +351,8 @@ export function createIncidentService({
         store,
         toolRegistry,
         reasoningPort: activeReasoning,
+        llmMeta: reasoned.llmMeta || null,
+        degradedReason: reasoned.degraded ? reasoned.degradedReason : null,
         agentConfig,
         currentAutonomy: killSwitch ? "L0" : "L1",
       });
@@ -370,6 +402,9 @@ export function createIncidentService({
         severity: blastRadius.severity,
         severityReason: blastRadius.severityReason,
         autonomyLevel: killSwitch ? "L0" : primaryAction?.autonomy || "L1",
+        preKillAutonomy: killSwitch ? primaryAction?.autonomy || "L1" : null,
+        controllers,
+        syncWindows,
         sli,
         blastRadius,
         attribution,
@@ -384,6 +419,31 @@ export function createIncidentService({
         fluxWarning: safetySummary.fluxWarning || null,
         faultAdapterRun: activeReasoning.name === "fault",
         degradedReason: reasoned.degraded ? reasoned.degradedReason : null,
+        llmReasoning: {
+          adapter: reasoned.adapter || activeReasoning.name || "rules",
+          provider: reasoned.llmMeta?.provider || null,
+          model: reasoned.llmMeta?.model || null,
+          circuitState:
+            reasoned.circuitState ||
+            (activeReasoning.getCircuitState ? activeReasoning.getCircuitState() : "CLOSED"),
+          degraded: Boolean(reasoned.degraded),
+          degradedReason: reasoned.degraded ? reasoned.degradedReason : null,
+          latencyMs: reasoned.llmMeta?.latencyMs ?? null,
+          tokens: reasoned.llmMeta?.tokens ?? null,
+          guardrailStatus: agentRes.llmDecision
+            ? agentRes.llmDecision.accepted
+              ? "ACCEPTED"
+              : agentRes.llmDecision.fallback
+              ? "CIRCUIT_FALLBACK"
+              : "REJECTED_FALLBACK"
+            : activeReasoning.name === "fault"
+            ? "FAULT_REJECTED"
+            : "RULES_ONLY",
+          rejectedBy: agentRes.llmDecision?.rejectedBy || null,
+          guardrailReason: agentRes.llmDecision?.reason || null,
+          proposal: agentRes.llmDecision?.accepted ? agentRes.llmDecision.proposal : null,
+          summary: agentRes.llmDecision?.accepted ? agentRes.llmDecision.summary : null,
+        },
         causeRemovedAt: attribution.causeRemovedAt || null,
         symptomResolvedAt: null,
         holdPeriodVerified: false,
@@ -507,6 +567,8 @@ export function createIncidentService({
         }
       }
       if (patch.status === "NEEDS_REVIEW") inc.status = "NEEDS_REVIEW";
+      const sloConfig = await getActiveSloConfig();
+      recomputeIncidentSafety(inc, sloConfig, await isKillSwitchEnabled());
       inc.updatedAt = clock.nowUtc();
       await store.saveIncident(inc);
       await store.appendEvent({
@@ -526,8 +588,10 @@ export function createIncidentService({
 
       const now = clock.nowUtc();
       if (rawBody.decline) {
-        inc.attribution = { ...(inc.attribution || {}), status: "NEEDS_REVIEW" };
+        inc.attribution = { ...(inc.attribution || {}), status: "NEEDS_REVIEW", confirmedBy: null, confirmedAt: null };
         inc.status = "NEEDS_REVIEW";
+        const sloConfig = await getActiveSloConfig();
+        recomputeIncidentSafety(inc, sloConfig, await isKillSwitchEnabled());
         inc.updatedAt = now;
         await store.saveIncident(inc);
         await store.appendEvent({
@@ -573,10 +637,22 @@ export function createIncidentService({
         currentValue,
         changeEvent,
         ruledOut,
+        confirmedBy: rawBody.actor || actor,
+        confirmedAt: now,
       };
       if (["NEEDS_REVIEW", "DETECTED", "ATTRIBUTING"].includes(inc.status)) {
         inc.status = "AWAITING_APPROVAL";
       }
+      if (inc.severity === "UNATTRIBUTED") {
+        inc.severity = inc.sli?.shouldPage ? "SEV-1" : "SEV-2";
+        inc.ladder = buildRecoveryLadder({
+          attribution: inc.attribution,
+          failureMode: { mode: "manual_attribution" },
+          context: { controllers: inc.controllers || [] },
+        });
+      }
+      const sloConfig = await getActiveSloConfig();
+      recomputeIncidentSafety(inc, sloConfig, await isKillSwitchEnabled());
       inc.updatedAt = now;
       await store.saveIncident(inc);
       await store.appendEvent({
@@ -640,6 +716,8 @@ export function createIncidentService({
         await store.appendEvent({ entityId: id, eventType: EVENT_TYPES.PLAN_APPROVED, actor, occurredAt: now, payload: { role, rationale } });
       }
 
+      const sloConfig = await getActiveSloConfig();
+      recomputeIncidentSafety(inc, sloConfig, await isKillSwitchEnabled());
       inc.updatedAt = now;
       await store.saveIncident(inc);
       return inc;
@@ -713,12 +791,19 @@ export function createIncidentService({
 
       const sloConfig = await getActiveSloConfig();
       const isHumanApproved = inc.approval?.decision === "approved";
+      const isL3CircuitBreak = action === "circuit_break_single_route" && inc.autonomyLevel === "L3" && !killSwitch;
+      const evalAttribution = isL3CircuitBreak
+        ? { ...(inc.attribution || {}), principal: null, isEmergency: false, commitMessage: "", changeRecord: null }
+        : inc.attribution;
       const safetyResult = evaluateSafetyChain(ladderStep, {
-        attribution: inc.attribution,
-        controllers: inc.selfHealConflict ? [{ name: "argocd", path: "infra/mesh", self_heal: true }] : [],
+        attribution: evalAttribution,
+        controllers:
+          inc.controllers ||
+          (inc.selfHealConflict ? [{ name: "argocd", path: "infra/mesh", self_heal: true }] : []),
+        syncWindows: inc.syncWindows || [],
         humanChangeHoldMinutes: isHumanApproved ? 0 : sloConfig.safety.humanChangeHoldMinutes,
         emergencyPattern: sloConfig.safety.emergencyPattern,
-        extraEmergencyPatterns: inc.attribution?.extraEmergencyPatterns || [],
+        extraEmergencyPatterns: evalAttribution?.extraEmergencyPatterns || [],
         autonomyLevel: inc.autonomyLevel,
         killSwitch,
         approval: inc.approval,
@@ -863,7 +948,8 @@ export function createIncidentService({
       const inc = await store.getIncident(id);
       if (!inc) throw httpError(404, "NOT_FOUND", `Incident '${id}' not found.`, "Verify incident ID.");
 
-      if (!inc.causeRemovedAt) {
+      const recovered = rawBody.recovered !== false;
+      if (recovered && !inc.causeRemovedAt) {
         throw httpError(
           409,
           "INVALID_STATE_TRANSITION",
@@ -872,7 +958,6 @@ export function createIncidentService({
         );
       }
 
-      const recovered = rawBody.recovered !== false;
       const now = clock.nowUtc();
       if (recovered) {
         inc.symptomResolvedAt = now;
@@ -894,6 +979,7 @@ export function createIncidentService({
           });
         }
       } else {
+        inc.symptomResolvedAt = null;
         inc.holdPeriodVerified = false;
         inc.status = "PLANNING";
         await store.appendEvent({
@@ -955,8 +1041,16 @@ export function createIncidentService({
       await store.setPlatformState("kill_switch", { enabled: flag, actor, reason, updatedAt: now });
 
       const all = await store.listIncidents();
+      const sloConfig = await getActiveSloConfig();
       for (const inc of all) {
-        if (flag) inc.autonomyLevel = "L0";
+        if (flag) {
+          inc.preKillAutonomy = inc.preKillAutonomy || inc.autonomyLevel || "L1";
+          inc.autonomyLevel = "L0";
+        } else {
+          inc.autonomyLevel = inc.preKillAutonomy || inc.autonomyLevel || "L1";
+          inc.preKillAutonomy = null;
+        }
+        recomputeIncidentSafety(inc, sloConfig, flag);
         inc.updatedAt = now;
         await store.saveIncident(inc);
         await store.appendEvent({

@@ -17,6 +17,7 @@ export default function AttributeCard({ incident, onSubmitAttribution }) {
   const attr = incident?.attribution;
   const [expandedEvidence, setExpandedEvidence] = useState(null);
   const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [form, setForm] = useState({
     objectKind: "",
     objectName: "",
@@ -40,10 +41,36 @@ export default function AttributeCard({ incident, onSubmitAttribution }) {
     setEditing(true);
   };
 
+  const handleConfirm = async () => {
+    setBusy(true);
+    try {
+      await onSubmitAttribution(incident.id, { isCorrection: false });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDecline = async () => {
+    setBusy(true);
+    try {
+      await onSubmitAttribution(incident.id, {
+        decline: true,
+        rationale: "Operator escalated attribution to manual review",
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleSaveCorrection = async (e) => {
     e.preventDefault();
-    await onSubmitAttribution(incident.id, { ...form, isCorrection: true });
-    setEditing(false);
+    setBusy(true);
+    try {
+      await onSubmitAttribution(incident.id, { ...form, isCorrection: true });
+      setEditing(false);
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -57,6 +84,11 @@ export default function AttributeCard({ incident, onSubmitAttribution }) {
             </h3>
             {attr.status === "NEEDS_REVIEW" ? (
               <span className="badge unknown">UNATTRIBUTED / NEEDS_REVIEW</span>
+            ) : attr.confirmedBy ? (
+              <span className="badge ok">
+                <Check className="h-3.5 w-3.5" />
+                Confirmed by {attr.confirmedBy}
+              </span>
             ) : (
               <span className="badge ai">
                 <Bot className="h-3.5 w-3.5" />
@@ -70,29 +102,27 @@ export default function AttributeCard({ incident, onSubmitAttribution }) {
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => onSubmitAttribution(incident.id, { isCorrection: false })}
-            className="focus-ring inline-flex items-center gap-1.5 rounded-lg bg-[#16A34A] px-3 py-1.5 text-sm font-medium text-white hover:bg-[#15803D]"
+            disabled={busy}
+            onClick={handleConfirm}
+            className="focus-ring inline-flex items-center gap-1.5 rounded-lg bg-[#16A34A] px-3 py-1.5 text-sm font-medium text-white hover:bg-[#15803D] disabled:opacity-50"
           >
             <Check className="h-4 w-4" />
-            Confirm Attribution
+            {attr.confirmedBy ? "Confirmed" : "Confirm Attribution"}
           </button>
           <button
             type="button"
+            disabled={busy}
             onClick={openCorrection}
-            className="focus-ring inline-flex items-center gap-1.5 rounded-lg border border-brand-700 bg-white px-3 py-1.5 text-sm font-medium text-brand-700 hover:bg-brand-50"
+            className="focus-ring inline-flex items-center gap-1.5 rounded-lg border border-brand-700 bg-white px-3 py-1.5 text-sm font-medium text-brand-700 hover:bg-brand-50 disabled:opacity-50"
           >
             <Edit3 className="h-4 w-4" />
             Record Correction
           </button>
           <button
             type="button"
-            onClick={() =>
-              onSubmitAttribution(incident.id, {
-                decline: true,
-                rationale: "Operator escalated attribution to manual review",
-              })
-            }
-            className="focus-ring rounded-lg border border-[#6D28D9]/35 bg-[#EDE9FE] px-3 py-1.5 text-sm font-semibold text-[#6D28D9] hover:bg-[#DDD6FE]"
+            disabled={busy}
+            onClick={handleDecline}
+            className="focus-ring rounded-lg border border-[#6D28D9]/35 bg-[#EDE9FE] px-3 py-1.5 text-sm font-semibold text-[#6D28D9] hover:bg-[#DDD6FE] disabled:opacity-50"
           >
             Request Manual Review
           </button>
@@ -100,6 +130,78 @@ export default function AttributeCard({ incident, onSubmitAttribution }) {
       </header>
 
       <div className="p-4 space-y-4">
+        {incident.llmReasoning && incident.llmReasoning.guardrailStatus !== "RULES_ONLY" && (
+          <div className="space-y-2">
+            {incident.llmReasoning.guardrailStatus === "ACCEPTED" && (
+              <div className="rounded-lg border border-brand-300 bg-brand-50 p-3.5 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-brand-800">
+                    <Bot className="h-4 w-4 text-brand-700" />
+                    Live LLM Analysis
+                    <span className="rounded-full bg-brand-100 px-2.5 py-0.5 text-[12px] font-semibold text-brand-800 code-inline">
+                      {incident.llmReasoning.model || "ollama"}
+                    </span>
+                    <span className="rounded-full bg-[#DCFCE7] px-2.5 py-0.5 text-[12px] font-semibold text-[#15803D]">
+                      5/5 Guardrails Passed
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 text-[12px] text-[#334155] tabular-nums">
+                    {incident.llmReasoning.latencyMs != null && <span>{incident.llmReasoning.latencyMs} ms</span>}
+                    {incident.llmReasoning.tokens != null && <span>· {incident.llmReasoning.tokens} tokens</span>}
+                  </div>
+                </div>
+                {incident.llmReasoning.summary && (
+                  <p className="text-sm text-[#0B2540] leading-relaxed">{incident.llmReasoning.summary}</p>
+                )}
+                {incident.llmReasoning.proposal && (
+                  <div className="flex flex-wrap items-center gap-2 text-[12px] text-[#334155]">
+                    {incident.llmReasoning.proposal.action && (
+                      <span className="rounded bg-white border border-brand-200 px-2 py-0.5 code-inline text-[#0B2540]">
+                        action: {incident.llmReasoning.proposal.action}
+                      </span>
+                    )}
+                    {Array.isArray(incident.llmReasoning.proposal.evidence) &&
+                      incident.llmReasoning.proposal.evidence.length > 0 && (
+                        <span className="code-inline">
+                          cited evidence: {incident.llmReasoning.proposal.evidence.join(", ")}
+                        </span>
+                      )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {incident.llmReasoning.guardrailStatus === "REJECTED_FALLBACK" && (
+              <div className="rounded-lg border border-[#B45309]/40 bg-[#FEF3C7] p-3.5 space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-sm font-semibold text-[#B45309]">
+                  <span className="inline-flex items-center gap-2">
+                    <AlertTriangle className="h-4 w-4 shrink-0" />
+                    LLM Output Rejected ({incident.llmReasoning.rejectedBy || "Guardrail"}) — Deterministic Rules Preserved
+                  </span>
+                  {incident.llmReasoning.model && (
+                    <span className="code-inline text-[12px]">{incident.llmReasoning.model}</span>
+                  )}
+                </div>
+                {incident.llmReasoning.guardrailReason && (
+                  <p className="text-[13px] text-[#0B2540]">{incident.llmReasoning.guardrailReason}</p>
+                )}
+              </div>
+            )}
+
+            {incident.llmReasoning.guardrailStatus === "CIRCUIT_FALLBACK" && (
+              <div className="rounded-lg border border-[#334155]/30 bg-[#E2E8F0] p-3.5 space-y-1">
+                <div className="flex items-center gap-2 text-sm font-semibold text-[#334155]">
+                  <AlertTriangle className="h-4 w-4 shrink-0" />
+                  LLM Unavailable (Circuit {incident.llmReasoning.circuitState}) — Deterministic Rules Active
+                </div>
+                <p className="text-[13px] text-[#334155]">
+                  {incident.llmReasoning.degradedReason || incident.llmReasoning.guardrailReason}
+                </p>
+              </div>
+            )}
+          </div>
+        )}
+
         {incident.promptInjectionDetected && (
           <div className="rounded-lg border border-[#B91C1C]/35 bg-[#FEE2E2] p-3.5 space-y-2">
             <div className="flex items-center gap-2 text-sm font-semibold text-[#B91C1C]">

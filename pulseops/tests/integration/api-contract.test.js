@@ -130,6 +130,26 @@ test("R1/R4/R8/R14 API flows: live SLO recompute, OpenSLO export, F/G 409 confli
 
   const repA = await request(app).post("/api/scenarios/A/replay").send({ readingMode: "corrected" });
   assert.equal(repA.body.sli.burn5m, 142);
+  assert.equal(typeof repA.body.sli.budgetRemainingPct, "number");
+  assert.ok(repA.body.sli.budgetRemainingPct > 0 && repA.body.sli.budgetRemainingPct <= 100);
+  assert.equal(repA.body.safetyChain.find((g) => g.guard === "ApprovalGuard")?.passed, false);
+
+  // Setting L3 autonomy allows protective circuit_break_single_route to execute
+  const prevAutonomy = repA.body.autonomyLevel;
+  const setL3 = await request(app).patch(`/api/incidents/${repA.body.id}`).send({ autonomyLevel: "L3" });
+  assert.equal(setL3.status, 200);
+  const cbExec = await request(app)
+    .post(`/api/incidents/${repA.body.id}/actions`)
+    .send({ action: "circuit_break_single_route", target: "/v1/payments/charge", idempotencyKey: "k-cb-l3" });
+  assert.equal(cbExec.status, 200);
+  assert.equal(cbExec.body.replayed, false);
+
+  // Approving plan flips ApprovalGuard verdict to PASS on safetyChain
+  const appRes = await request(app)
+    .post(`/api/incidents/${repA.body.id}/approvals`)
+    .send({ decision: "approve", rationale: "Approved in regression check" });
+  assert.equal(appRes.status, 200);
+  assert.equal(appRes.body.safetyChain.find((g) => g.guard === "ApprovalGuard")?.passed, true);
 
   // Live SLO recompute (99.9% -> 99.0%) without re-ingest
   const patchSlo = await request(app).patch("/api/slo").send({ objective: 0.99 });
@@ -181,4 +201,14 @@ test("R1/R4/R8/R14 API flows: live SLO recompute, OpenSLO export, F/G 409 confli
 
   const lockedA = await request(app).get(`/api/incidents/${repA.body.id}`);
   assert.equal(lockedA.body.incident.autonomyLevel, "L0");
+  assert.equal(lockedA.body.incident.safetyChain.find((g) => g.guard === "AutonomyLevelGuard")?.passed, false);
+
+  const ksClear = await request(app).post("/api/agent/kill-switch").send({ enabled: false, actor: "SRE", reason: "Resume" });
+  assert.equal(ksClear.status, 200);
+  assert.equal(ksClear.body.killSwitch, false);
+
+  const unlockedA = await request(app).get(`/api/incidents/${repA.body.id}`);
+  assert.equal(unlockedA.body.incident.autonomyLevel, "L3");
+  assert.equal(unlockedA.body.incident.safetyChain.find((g) => g.guard === "AutonomyLevelGuard")?.passed, true);
+  assert.ok(prevAutonomy);
 });
