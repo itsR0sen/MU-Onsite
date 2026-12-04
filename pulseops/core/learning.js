@@ -55,6 +55,7 @@ export function retrieveRelevantCorrections(corrections = [], context = {}) {
   const treatAsEmergencyPatterns = [];
   const fieldHints = [];
 
+  // Match past corrections by emergency-pattern rationale or matching object/field
   for (const c of corrections) {
     const cField = String(c.field || "").toLowerCase();
     const cObj = String(c.objectName || c.object_name || "").toLowerCase();

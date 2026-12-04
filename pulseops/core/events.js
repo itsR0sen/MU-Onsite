@@ -5,6 +5,7 @@ import { toUtcIso } from "./config.js";
  * Pure JS — zero external imports.
  */
 
+// Canonical append-only domain event type identifiers
 export const EVENT_TYPES = Object.freeze({
   SCENARIO_INGESTED: "scenario_ingested",
   INCIDENT_DETECTED: "incident_detected",
@@ -57,6 +58,7 @@ export function createDomainEvent({ entityId, eventType, actor, occurredAt, payl
  * @param {object} initialState
  */
 export function replayIncidentEvents(events = [], initialState = {}) {
+  // Sort events chronologically by sequence number, falling back to timestamp
   const ordered = [...events].sort((a, b) => {
     if (a.seq !== undefined && b.seq !== undefined && a.seq !== b.seq) {
       return a.seq - b.seq;
@@ -82,6 +84,7 @@ export function replayIncidentEvents(events = [], initialState = {}) {
     updatedAt: initialState.updatedAt || null,
   };
 
+  // Fold each ordered domain event into the current incident projection
   for (const ev of ordered) {
     const p = ev.payload || {};
     state.updatedAt = ev.occurredAt;

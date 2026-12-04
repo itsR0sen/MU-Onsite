@@ -15,6 +15,7 @@ import { createReasoningFaultAdapter } from "../adapters/reasoningFault.js";
 import { loadScenarioFixture } from "../adapters/fixtureTelemetry.js";
 import { runBoundedAgent } from "../agent/loop.js";
 
+// Construct a structured HTTP error carrying status, machine code, message, and detail
 function httpError(status, error, message, detail = "") {
   const err = new Error(message);
   err.status = status;
@@ -23,6 +24,7 @@ function httpError(status, error, message, detail = "") {
   return err;
 }
 
+// Derive an SLI summary snapshot from 72h counter evaluation results
 function buildSliFrom72h(ev72, sloConfig, mode) {
   const objective = sloConfig.objective;
   const allowance = Math.max(1e-9, 1 - objective);
@@ -62,6 +64,7 @@ function buildSliFrom72h(ev72, sloConfig, mode) {
   };
 }
 
+// Extract Part II diagnostic highlights (resets, gaps, merchant/latency/low-traffic alerts)
 function buildPart2Signals(ev72) {
   if (!ev72) return null;
   const m1007 = ev72.merchantAlerts?.find((m) => m.merchant === "M-1007");
@@ -106,6 +109,7 @@ export function createIncidentService({
     return Boolean(ks?.enabled);
   }
 
+<<<<<<< HEAD
   function recomputeIncidentSafety(inc, sloConfig, killSwitch) {
     const primaryAction = inc.ladder?.[inc.ladder.length - 1] || inc.ladder?.[0] || {
       action: "open_revert_pr",
@@ -134,6 +138,9 @@ export function createIncidentService({
     return safety;
   }
 
+=======
+  // Fail-closed guard: refuse any mutating operation when the primary store is unreachable
+>>>>>>> 9d842a8 (rosen's-update)
   async function assertStoreReachable() {
     const ok = await store.ping();
     if (!ok) {
@@ -154,6 +161,7 @@ export function createIncidentService({
   }
 
   return {
+    // Report live readiness, DB connectivity, LLM circuit state, and collector mode
     async getReadyz() {
       const dbOk = await store.ping();
       const killSwitch = dbOk ? await isKillSwitchEnabled() : false;
@@ -199,6 +207,7 @@ export function createIncidentService({
       };
     },
 
+    // Update SLO target and recompute SLI/burn tiers across all stored incidents
     async patchSlo(body = {}, actor = "operator") {
       await assertStoreReachable();
       const objective = Number(body.objective);
@@ -263,6 +272,7 @@ export function createIncidentService({
       return exportOpenSloYaml(cfg);
     },
 
+    // Execute the full 8-stage pipeline on a scenario fixture and persist incident + events
     async replayScenario(scenarioId, { readingMode = "corrected", actor = "operator", fixturesDir } = {}) {
       await assertStoreReachable();
       const fx = loadScenarioFixture(scenarioId, { readingMode, fixturesDir });
@@ -581,6 +591,7 @@ export function createIncidentService({
       return inc;
     },
 
+    // Persist human attribution confirmation, manual decline, or R14 correction
     async submitAttribution(id, rawBody = {}, actor = "operator") {
       await assertStoreReachable();
       const inc = await store.getIncident(id);
@@ -665,6 +676,7 @@ export function createIncidentService({
       return inc;
     },
 
+    // Record human plan approval, rejection, escalation, or target edit
     async approvePlan(id, rawBody = {}, actor = "operator") {
       await assertStoreReachable();
       const inc = await store.getIncident(id);
@@ -943,6 +955,7 @@ export function createIncidentService({
       return { replayed: false, action: finalAction, incident: finalInc };
     },
 
+    // Record hold-period symptom verification or revert to PLANNING if symptom persists
     async verifyRecovery(id, rawBody = {}, actor = "operator") {
       await assertStoreReachable();
       const inc = await store.getIncident(id);
@@ -995,6 +1008,7 @@ export function createIncidentService({
       return inc;
     },
 
+    // Enforce strict FSM closure preconditions (VERIFYING + causeRemoved + holdVerified + human)
     async closeIncident(id, rawBody = {}, actor = "operator") {
       await assertStoreReachable();
       const inc = await store.getIncident(id);
@@ -1034,6 +1048,7 @@ export function createIncidentService({
       return inc;
     },
 
+    // Toggle global kill switch and force all incidents to L0 autonomy when enabled
     async setKillSwitch({ enabled, actor = "operator", reason = "" } = {}) {
       await assertStoreReachable();
       const flag = Boolean(enabled);
@@ -1115,6 +1130,7 @@ export function createIncidentService({
       return state;
     },
 
+    // Aggregate HA instance status, worker heartbeat, query budget, alerts, and R14 calibration
     async getMetaHealth() {
       const incidents = await store.listIncidents();
       const corrections = await store.listCorrections();

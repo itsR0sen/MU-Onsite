@@ -84,6 +84,7 @@ export function createGitOpsSagaPlan({
   );
   const fluxInfo = detectFluxSilentRegression(controllers);
 
+  // Choose metastable load-shedding saga when a revert already synced yet errors persist
   if (metastableStorm) {
     return {
       strategy: "metastable_load_shed",

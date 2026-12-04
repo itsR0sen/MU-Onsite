@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_FIXTURES_DIR = path.resolve(__dirname, "../fixtures");
 
+// Extract typed scalar value from an OTLP AnyValue union object
 function unwrapOtlpAttrValue(valObj = {}) {
   if ("stringValue" in valObj) return valObj.stringValue;
   if ("intValue" in valObj) return Number(valObj.intValue);
@@ -13,6 +14,7 @@ function unwrapOtlpAttrValue(valObj = {}) {
   return null;
 }
 
+// Flatten OTLP KeyValue attribute array into a plain key-value map
 function unwrapOtlpAttributes(attrs = []) {
   const out = {};
   for (const a of attrs) {
@@ -25,12 +27,14 @@ function unwrapOtlpAttributes(attrs = []) {
   return out;
 }
 
+// Convert nanosecond Unix epoch string to UTC ISO-8601 timestamp
 function nsToIso(nsStr) {
   if (!nsStr) return new Date().toISOString();
   const ms = Number(BigInt(nsStr) / 1000000n);
   return new Date(ms).toISOString();
 }
 
+// Normalize OTLP resourceSpans/scopeSpans into flat span records
 function normalizeOtlpTraces(otlpTraces = {}) {
   const spans = [];
   let seq = 1;
@@ -63,6 +67,7 @@ function normalizeOtlpTraces(otlpTraces = {}) {
   return spans;
 }
 
+// Normalize OTLP resourceLogs/scopeLogs into flat log records with response_flags
 function normalizeOtlpLogs(otlpLogs = {}) {
   const logs = [];
   let seq = 1;
@@ -89,6 +94,7 @@ function normalizeOtlpLogs(otlpLogs = {}) {
   return logs;
 }
 
+// Expand compact columnar Part I request observations into row objects with ISO timestamps
 function expandPart1Observations(rawObs = {}, windowStartIso) {
   if (Array.isArray(rawObs)) return rawObs;
   const cols = rawObs.columns || [];
@@ -107,6 +113,7 @@ function expandPart1Observations(rawObs = {}, windowStartIso) {
   });
 }
 
+// Normalize Part I Git config revisions into standard ChangeEventPort records
 function normalizePart1Revisions(revisions = []) {
   return revisions.map((r) => ({
     ...r,

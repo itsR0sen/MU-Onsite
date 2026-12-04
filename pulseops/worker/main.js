@@ -27,11 +27,13 @@ export async function runWorkerTick(container) {
     return { processed: false, reason: "store_unreachable" };
   }
 
+  // Claim next pending outbox entry atomically (SKIP LOCKED in Postgres)
   const row = await store.claimNextOutbox();
   if (!row) {
     return { processed: false };
   }
 
+  // Execute remediation action, transition incident to VERIFYING, and append audit event
   const payload = row.payload || {};
   try {
     if (row.topic === "remediation.execute") {
@@ -72,6 +74,7 @@ export async function runWorkerTick(container) {
   }
 }
 
+// Standalone worker entrypoint polling the outbox every second with graceful shutdown
 const isMain = process.argv[1] === fileURLToPath(import.meta.url);
 if (isMain) {
   const { createContainer } = await import("../api/container.js");

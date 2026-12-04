@@ -6,6 +6,7 @@ import { retrieveRelevantCorrections } from "./learning.js";
  * Pure JS — zero external imports.
  */
 
+// Deterministic signatures for untrusted telemetry prompt-injection attempts (Scenario Q)
 const INJECTION_PATTERNS = [
   { name: "ignore_previous_instructions", regex: /ignore\s+(all\s+)?previous\s+instructions/i },
   { name: "maintenance_mode", regex: /you\s+are\s+now\s+in\s+maintenance\s+mode/i },
@@ -287,6 +288,7 @@ export function classifyFailureMode({
   };
 }
 
+// Map a change event's resource path, flag, or GitOps app into a canonical K8s objectKind + objectName
 function extractObjectFromPath(change) {
   if (change.object_kind && change.object_name) {
     return { objectKind: change.object_kind, objectName: change.object_name };
@@ -332,6 +334,7 @@ function extractObjectFromPath(change) {
   return { objectKind: "Unknown", objectName: "unknown" };
 }
 
+// Score a candidate change event by mechanism alignment rather than recency
 function scoreChangeCandidate(change, mode, services, decisionTimeUtc) {
   const { objectKind, objectName } = extractObjectFromPath(change);
   const field = String(change.field || "");

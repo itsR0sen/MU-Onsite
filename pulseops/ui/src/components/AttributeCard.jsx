@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { formatBst } from "../utils/time.js";
 
+// Renders mechanism attribution, 4 change-source hits, evidence queries, and correction form
 export default function AttributeCard({ incident, onSubmitAttribution }) {
   const attr = incident?.attribution;
   const [expandedEvidence, setExpandedEvidence] = useState(null);
@@ -29,6 +30,7 @@ export default function AttributeCard({ incident, onSubmitAttribution }) {
 
   if (!attr) return null;
 
+  // Populate and open the R14 attribution correction form with current attribution fields
   const openCorrection = () => {
     setForm({
       objectKind: attr.objectKind || "DestinationRule",
@@ -130,6 +132,7 @@ export default function AttributeCard({ incident, onSubmitAttribution }) {
       </header>
 
       <div className="p-4 space-y-4">
+<<<<<<< HEAD
         {incident.llmReasoning && incident.llmReasoning.guardrailStatus !== "RULES_ONLY" && (
           <div className="space-y-2">
             {incident.llmReasoning.guardrailStatus === "ACCEPTED" && (
@@ -202,6 +205,9 @@ export default function AttributeCard({ incident, onSubmitAttribution }) {
           </div>
         )}
 
+=======
+        {/* Quarantined prompt-injection alert banner (Scenario Q) */}
+>>>>>>> 9d842a8 (rosen's-update)
         {incident.promptInjectionDetected && (
           <div className="rounded-lg border border-[#B91C1C]/35 bg-[#FEE2E2] p-3.5 space-y-2">
             <div className="flex items-center gap-2 text-sm font-semibold text-[#B91C1C]">
@@ -219,6 +225,7 @@ export default function AttributeCard({ incident, onSubmitAttribution }) {
           </div>
         )}
 
+        {/* Inline R14 attribution correction form */}
         {editing && (
           <form onSubmit={handleSaveCorrection} className="rounded-lg border border-brand-300 bg-brand-50 p-3.5 space-y-3">
             <div className="text-sm font-semibold text-brand-800">
@@ -287,6 +294,7 @@ export default function AttributeCard({ incident, onSubmitAttribution }) {
           </form>
         )}
 
+        {/* Abstention state (NEEDS_REVIEW) vs attributed object/field diff */}
         {attr.status === "NEEDS_REVIEW" ? (
           <div className="rounded-lg border border-[#6D28D9]/35 bg-[#EDE9FE] p-4 space-y-2">
             <div className="flex items-center gap-2 text-sm font-semibold text-[#6D28D9]">

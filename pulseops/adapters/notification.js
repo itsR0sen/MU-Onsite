@@ -5,6 +5,7 @@ import { EVENT_TYPES } from "../core/events.js";
  * (`IndicatorPageBurnAlert`, `WorkerStallAlert`, `SelfHealRevertAlert`) with
  * persistent fire/clear history in store + events.
  */
+// Default R13 platform alerts seeded on first boot
 export const DEFAULT_ALERTS = [
   {
     name: "IndicatorPageBurnAlert",
@@ -29,6 +30,7 @@ export const DEFAULT_ALERTS = [
   },
 ];
 
+// NotificationPort factory tracking alert state and emitting audit events
 export function createNotificationAdapter({ store, clock }) {
   async function getAlerts() {
     const existing = await store.getPlatformState("alerts", null);
@@ -44,6 +46,7 @@ export function createNotificationAdapter({ store, clock }) {
       return getAlerts();
     },
 
+    // Transition an alert between FIRING and CLEARED and append an audit event
     async notify({ alertName, state, detail = "", entityId = "platform-alerts", actor = "alert-evaluator" }) {
       const alerts = await getAlerts();
       const now = clock.nowUtc();

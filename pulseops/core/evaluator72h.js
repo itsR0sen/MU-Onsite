@@ -39,6 +39,7 @@ export function computeCounterDeltas(values = []) {
   return { deltas, resetsCount, gapIndices };
 }
 
+// Sum non-null per-minute deltas across a sliding window slice
 function sumWindow(deltas, startIdx, endIdx) {
   let sum = 0;
   let validPoints = 0;
@@ -51,6 +52,7 @@ function sumWindow(deltas, startIdx, endIdx) {
   return { sum, validPoints };
 }
 
+// Linearly interpolate p99 latency from Prometheus histogram bucket counts
 function estimateP99FromBuckets(le100, le300, le1000, leInf) {
   const total = Math.max(0, leInf);
   if (total <= 0) return 0;
@@ -76,6 +78,7 @@ export function evaluate72hCounters(counters = [], sloConfigInput = DEFAULT_SLO_
   const objective = sloConfig.objective;
   const errorAllowance = Math.max(1e-9, 1 - objective);
 
+  // Convert raw counter series into per-minute deltas while preserving gauges
   const parsedSeries = counters.map((c) => {
     const isGauge = c.type === "gauge";
     if (isGauge) {
@@ -173,6 +176,7 @@ export function evaluate72hCounters(counters = [], sloConfigInput = DEFAULT_SLO_
     }
   }
 
+  // Helper to evaluate occurrences-based error rate and burn over the trailing window
   const evalOccurrences = (winMin) => {
     const start = Math.max(0, totalPoints - winMin);
     let good = 0;
@@ -187,6 +191,7 @@ export function evaluate72hCounters(counters = [], sloConfigInput = DEFAULT_SLO_
     return { total: tot, errors: err, errorRate: errRate, burn: errRate / errorAllowance };
   };
 
+  // Helper to evaluate timeslices-based bad-minute burn over the trailing window
   const evalTimeslices = (winMin) => {
     const start = Math.max(0, totalPoints - winMin);
     let totalSlices = 0;

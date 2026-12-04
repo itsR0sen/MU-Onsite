@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { createContainer } from "./container.js";
 import { createApp } from "./app.js";
 
+<<<<<<< HEAD
 function loadDotEnv() {
   const __dirname = path.dirname(fileURLToPath(import.meta.url));
   const envPath = path.resolve(__dirname, "../.env");
@@ -28,6 +29,9 @@ function loadDotEnv() {
 
 loadDotEnv();
 
+=======
+// Compose hexagonal container and start stateless Express HTTP server
+>>>>>>> 9d842a8 (rosen's-update)
 const port = Number(process.env.PORT || 8001);
 const instanceId = process.env.INSTANCE_ID || `api-${port}`;
 
@@ -38,6 +42,7 @@ const server = app.listen(port, "0.0.0.0", () => {
   console.log(`[PulseOps ${instanceId}] listening on :${port} (store=${container.store.kind})`);
 });
 
+// Gracefully drain HTTP connections and close database pool on SIGINT/SIGTERM
 function shutdown() {
   server.close(async () => {
     if (typeof container.store.close === "function") {

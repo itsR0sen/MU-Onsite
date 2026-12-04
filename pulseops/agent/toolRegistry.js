@@ -3,6 +3,7 @@ import { DEFAULT_AGENT_CONFIG } from "../core/config.js";
 
 const ajv = new Ajv({ allErrors: true, strict: false });
 
+// Strict argument JSON Schemas for every allowlisted read, propose, and write tool
 const TOOL_SCHEMAS = {
   query_metrics: {
     type: "object",
@@ -102,6 +103,7 @@ export function createToolRegistry(agentConfig = DEFAULT_AGENT_CONFIG) {
       return [...allowlist];
     },
 
+    // Verify tool allowlist membership, Ajv schema validity, and write-tool idempotency
     validateToolCall(toolName, args = {}) {
       if (!allowlist.has(toolName)) {
         return {

@@ -4,6 +4,7 @@
  * are verified at startup / test time via `assertPortContract`.
  */
 
+// Required method signatures for every driven and driving hexagonal port
 export const PORT_METHODS = Object.freeze({
   MetricsQuery: ["queryRange", "listSeries"],
   LogQuery: ["queryLogs"],

@@ -32,12 +32,14 @@ export async function runBoundedAgent({
   let stepNum = 0;
   let llmDecision = null;
 
+  // Check global kill switch dynamically before each agent step
   async function isKillSwitchActive() {
     if (!store?.getPlatformState) return false;
     const ks = await store.getPlatformState("kill_switch", { enabled: false });
     return Boolean(ks?.enabled);
   }
 
+  // Append trajectory step in-memory and persist for UI replay
   async function pushStep({ phase, tool, args, result, guardrail, durationMs = 45, tokens = 320 }) {
     stepNum += 1;
     const rec = {
@@ -224,6 +226,7 @@ export async function runBoundedAgent({
     return { halted: true, escalated: false, reason: "KILL_SWITCH_ACTIVE", steps };
   }
 
+<<<<<<< HEAD
   if (reasoningPort?.name === "llm" && llmMeta) {
     if (llmMeta.fallback === true) {
       await pushStep({
@@ -343,7 +346,33 @@ export async function runBoundedAgent({
       tokens: 940,
     });
   }
+=======
+  // Step 4: Submit attribution proposal through output schema & evidence existence guardrails
+  const evidenceIds = (attribution?.evidence || []).map((e) => e.id);
+  const attrProposal = {
+    action: "propose_attribution",
+    objectKind: attribution?.objectKind || "Unknown",
+    objectName: attribution?.objectName || "unknown",
+    field: attribution?.field || "unknown",
+    evidence: evidenceIds,
+  };
+  const outVerdict = runOutputGuardrail(attrProposal, { validEvidenceIds });
+  budget.checkStepBudget(940);
+  await pushStep({
+    phase: "ATTRIBUTE",
+    tool: "propose_attribution",
+    args: attrProposal,
+    result:
+      attribution?.status === "NEEDS_REVIEW"
+        ? `Declined to guess (${incidentId} -> NEEDS_REVIEW)`
+        : `Attributed ${incidentId} to ${attribution?.objectKind}/${attribution?.objectName}`,
+    guardrail: { name: outVerdict.guardrail, passed: outVerdict.passed, reason: outVerdict.reason },
+    durationMs: 540,
+    tokens: 940,
+  });
+>>>>>>> 9d842a8 (rosen's-update)
 
+  // Step 5: Record Safety Chain decision without mutating incident state directly
   budget.checkStepBudget(460);
   await pushStep({
     phase: "DECIDE",

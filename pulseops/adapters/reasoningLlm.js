@@ -22,6 +22,7 @@ export function createReasoningLlmAdapter({
   let consecutiveFailures = 0;
   let openedAtMs = 0;
 
+  // Evaluate circuit state and transition OPEN -> HALF_OPEN once cooldown elapses
   function getCircuitState() {
     if (state === "OPEN" && Date.now() - openedAtMs >= cooldownMs) {
       state = "HALF_OPEN";
@@ -29,6 +30,7 @@ export function createReasoningLlmAdapter({
     return state;
   }
 
+<<<<<<< HEAD
   function collectValidEvidenceIds(input, base) {
     const ids = new Set();
     for (const m of input.metrics || []) if (m?.id) ids.add(String(m.id));
@@ -45,6 +47,10 @@ export function createReasoningLlmAdapter({
   }
 
   async function callRemoteLlm(input, validEvidenceIds, base) {
+=======
+  // Send bounded, delimited telemetry payload to Ollama or OpenAI-compatible chat endpoint
+  async function callRemoteLlm(input) {
+>>>>>>> 9d842a8 (rosen's-update)
     const cleanBase = String(endpoint).replace(/\/$/, "");
     let url;
     if (provider === "ollama") {
@@ -121,6 +127,7 @@ export function createReasoningLlmAdapter({
 
     getCircuitState,
 
+    // Attempt remote LLM reasoning; trip circuit and fall back to rules on failure
     async classifyAndExplain(input = {}) {
       const current = getCircuitState();
       const base = await fallbackAdapter.classifyAndExplain(input);

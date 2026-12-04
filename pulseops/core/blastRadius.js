@@ -5,6 +5,7 @@ import { DEFAULT_DEPENDENCY_GRAPH, DEFAULT_SERVICES } from "./config.js";
  * Pure JS — zero external imports.
  */
 
+// BFS traversal from gateway-edge to identify all services on the user-facing path
 function computeEdgeReachableSet(graph, entryService = "gateway-edge") {
   const visited = new Set();
   const queue = [entryService];
@@ -85,6 +86,7 @@ export function computeBlastRadius({
   const alertingServices = new Set(alertStormLogs.map((l) => l.service).filter(Boolean));
   const deduplicatedAlertCount = alertingServices.size >= 5 ? alertingServices.size : 0;
 
+  // Scope affectedServices according to failure mode (never blame service for single pod crash)
   let affectedServices = [];
   if (mode === "single_pod_crash") {
     affectedServices = [crashedPodName ? `replica:${crashedPodName}` : "single-replica"];
@@ -160,6 +162,7 @@ export function computeBlastRadius({
   };
 }
 
+// Extract Kubernetes pod name suffix from crash log message
 function extractPodName(msg = "") {
   const m = String(msg).match(/([a-z0-9-]+-[a-f0-9]{7,10}-[a-z0-9]{5})/);
   return m ? m[1] : null;

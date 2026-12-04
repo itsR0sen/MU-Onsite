@@ -14,6 +14,7 @@ import {
 
 const AUTONOMY_LEVELS = ["L0", "L1", "L2", "L3"];
 
+// Displays edge blast radius, 7-guard Safety Chain verdicts, approval controls, and ladder actions
 export default function DecideRemediateCard({
   incident,
   actions,
@@ -42,6 +43,7 @@ export default function DecideRemediateCard({
     setEditingPlan(true);
   };
 
+  // Record human plan approval, rejection, escalation, or edited target
   const handleApproval = async (decision, withEdit = false) => {
     setBusy(true);
     try {
@@ -56,7 +58,12 @@ export default function DecideRemediateCard({
     }
   };
 
+<<<<<<< HEAD
   const handleExecute = async (actionItem, overrideKey = null) => {
+=======
+  // Execute remediation action or replay previous idempotencyKey to verify exact-once semantics
+  const handleExecute = async (actionItem, reuseKey = false) => {
+>>>>>>> 9d842a8 (rosen's-update)
     setBusy(true);
     const key = overrideKey || `key-${incident.id}-${actionItem.action}-${Date.now()}`;
     try {

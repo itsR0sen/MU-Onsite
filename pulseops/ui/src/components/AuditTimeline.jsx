@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { ChevronDown, ChevronRight, History } from "lucide-react";
 import { formatBst } from "../utils/time.js";
 
+// Semantic badge styles mapped to domain event types
 const EVENT_BADGE = {
   action_executed: "badge ok",
   action_replayed: "badge sev3",
@@ -15,6 +16,7 @@ const EVENT_BADGE = {
   cause_attributed: "badge ai",
 };
 
+// Chronological append-only audit log with expandable JSON event payloads
 export default function AuditTimeline({ events, entityId }) {
   const [expandedSeq, setExpandedSeq] = useState(null);
 

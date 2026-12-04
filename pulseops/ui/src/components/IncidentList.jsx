@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { AlertTriangle, CheckCircle2, Clock, ShieldAlert } from "lucide-react";
 import { formatBstTime, formatPct } from "../utils/time.js";
 
+// Semantic severity and lifecycle badge color mappings
 const SEVERITY_BADGE = {
   "SEV-1": "bg-[#FEE2E2] text-[#B91C1C]",
   "SEV-2": "bg-[#FFEDD5] text-[#C2410C]",
@@ -17,6 +18,7 @@ const STATUS_BADGE = {
   VERIFYING: "bg-[#E0F2FE] text-[#0369A1]",
 };
 
+// Left sidebar listing active incidents with status/severity filter
 export default function IncidentList({ incidents, selectedId, onSelect }) {
   const [filter, setFilter] = useState("ALL");
 
@@ -47,6 +49,7 @@ export default function IncidentList({ incidents, selectedId, onSelect }) {
         </select>
       </div>
 
+      {/* Scrollable incident selection list */}
       <div className="divide-y divide-brand-800 max-h-[460px] lg:max-h-[calc(100vh-190px)] overflow-y-auto">
         {filtered.length === 0 ? (
           <div className="p-4 text-sm text-brand-100">

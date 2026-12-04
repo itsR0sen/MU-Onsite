@@ -11,6 +11,7 @@ export function createRemediationGitAdapter({
   bareRepoDir = process.env.GITOPS_BARE_REPO || "/tmp/pulseops-gitops-bare.git",
   workBaseDir = "/tmp/pulseops-gitops-work",
 } = {}) {
+  // Execute a git CLI command synchronously inside the specified repo directory
   function runGit(args, cwd) {
     return execFileSync(
       "git",
@@ -19,6 +20,7 @@ export function createRemediationGitAdapter({
     ).trim();
   }
 
+  // Seed a local bare GitOps repository with initial DestinationRule manifests if absent
   function ensureBareRepoInitialized() {
     if (fs.existsSync(path.join(bareRepoDir, "HEAD"))) {
       return;
@@ -63,6 +65,7 @@ export function createRemediationGitAdapter({
   return {
     name: "git",
 
+    // Preview the field-level Git PR branch and diff without pushing commits
     async dryRun(req = {}) {
       ensureBareRepoInitialized();
       const field = req.field || "maxConnections";
@@ -79,6 +82,7 @@ export function createRemediationGitAdapter({
       };
     },
 
+    // Clone main, patch only the target YAML field, commit, and push a revert PR branch
     async execute(req = {}) {
       ensureBareRepoInitialized();
       const safeKey = String(req.idempotencyKey || Date.now()).replace(/[^a-zA-Z0-9._-]/g, "-");
@@ -129,6 +133,7 @@ export function createRemediationGitAdapter({
       }
     },
 
+    // Compensate by deleting the pushed revert PR branch from the bare repository
     async compensate(req = {}) {
       ensureBareRepoInitialized();
       const branch =

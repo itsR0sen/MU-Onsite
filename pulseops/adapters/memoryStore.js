@@ -20,6 +20,7 @@ export function createMemoryStore() {
   const corrections = [];
   const platformState = new Map();
 
+  // Fail-closed guard throwing 503 STORE_UNREACHABLE when store health is toggled off
   function assertHealthy() {
     if (!healthy) {
       const err = new Error("Primary state store unreachable (fail-closed READ-ONLY mode).");
@@ -111,6 +112,7 @@ export function createMemoryStore() {
       return structuredClone(actionsByIncident.get(incidentId) || []);
     },
 
+    // Atomically record action, enqueue outbox job, and append audit event
     async recordActionAndOutbox({ incidentId, actionRecord, outboxTopic, outboxPayload, event }) {
       assertHealthy();
       const list = actionsByIncident.get(incidentId) || [];
@@ -151,6 +153,7 @@ export function createMemoryStore() {
       return target ? structuredClone(target) : null;
     },
 
+    // Claim the oldest pending outbox row for worker execution
     async claimNextOutbox() {
       if (!healthy) return null;
       const row = outbox.find((r) => r.status === "PENDING");

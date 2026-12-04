@@ -9,6 +9,7 @@ export function createReasoningRulesAdapter() {
   return {
     name: "rules",
 
+    // Run deterministic failure-mode classification, attribution, and recovery ladder generation
     async classifyAndExplain(input = {}) {
       const {
         metrics = [],

@@ -11,6 +11,7 @@ export function createLiveTempoAdapter({
 } = {}) {
   const cleanUrl = String(baseUrl).replace(/\/$/, "");
 
+  // Unwrap Tempo OTLP trace batches into normalized span objects
   function unwrapSpanList(tempoJson) {
     const batches = tempoJson?.batches || tempoJson?.resourceSpans || [];
     const spans = [];
@@ -52,6 +53,7 @@ export function createLiveTempoAdapter({
     return spans;
   }
 
+  // Detect broken traceparent links and split tail-sampler partial traces
   function detectTraceFaults(spans = []) {
     const spanIds = new Set(spans.map((s) => s.span_id).filter(Boolean));
     const orphanClientSpans = spans.filter(
@@ -87,6 +89,7 @@ export function createLiveTempoAdapter({
     name: "live-tempo",
     detectTraceFaults,
 
+    // Fetch a full trace by traceId and annotate detected trace-pipeline faults
     async getTrace(traceId) {
       const cacheKey = `tempo:trace:${traceId}`;
       try {
@@ -114,6 +117,7 @@ export function createLiveTempoAdapter({
       }
     },
 
+    // Search Tempo traces matching a TraceQL filter expression
     async searchTraces({ query = '{status=error}', limit = 20 } = {}) {
       const cacheKey = `tempo:search:${query}:${limit}`;
       try {

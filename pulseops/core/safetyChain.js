@@ -5,6 +5,7 @@ import { DEFAULT_AGENT_CONFIG, DEFAULT_SLO_CONFIG } from "./config.js";
  * Pure JS — zero external imports.
  */
 
+// Guard 1: Block auto-reversion of human-authored changes younger than the hold window
 export function humanRecencyGuard(action, ctx = {}) {
   const holdMinutes = Number(ctx.humanChangeHoldMinutes ?? DEFAULT_SLO_CONFIG.safety.humanChangeHoldMinutes);
   const principal = ctx.principal || ctx.attribution?.principal;
@@ -37,6 +38,7 @@ export function humanRecencyGuard(action, ctx = {}) {
   };
 }
 
+// Guard 2: Block auto-reversion of declared emergency commits or change records
 export function emergencyPatternGuard(action, ctx = {}) {
   const basePattern = ctx.emergencyPattern || DEFAULT_SLO_CONFIG.safety.emergencyPattern || "^EMERGENCY-";
   const extraPatterns = ctx.extraEmergencyPatterns || [];
@@ -72,6 +74,7 @@ export function emergencyPatternGuard(action, ctx = {}) {
   };
 }
 
+// Guard 3: Prevent out-of-band live patches from fighting Argo CD / Flux self-heal controllers
 export function selfHealOwnershipGuard(action, ctx = {}) {
   const controllers = ctx.controllers || DEFAULT_SLO_CONFIG.safety.selfHealControllers || [];
   const syncWindows = ctx.syncWindows || [];
@@ -133,6 +136,7 @@ export function selfHealOwnershipGuard(action, ctx = {}) {
   };
 }
 
+// Guard 4: Require explicit approval for non-idempotent or irreversible actions
 export function idempotencyGuard(action) {
   const isIdempotent = action.idempotencyClass === "idempotent";
   const isReversible = action.reversible === true;
@@ -152,6 +156,7 @@ export function idempotencyGuard(action) {
   };
 }
 
+// Guard 5: Reject forbidden destructive actions and victim-first restarts
 export function blastRadiusGuard(action, ctx = {}) {
   const forbidden = ["kubectl_delete_namespace", "delete_namespace", "restart_victim_first"];
   if (forbidden.includes(action.action)) {
@@ -179,6 +184,7 @@ export function blastRadiusGuard(action, ctx = {}) {
   };
 }
 
+// Guard 6: Enforce global kill switch (L0) and per-incident autonomy level boundaries
 export function autonomyLevelGuard(action, ctx = {}) {
   if (ctx.killSwitch === true) {
     return {
@@ -229,6 +235,7 @@ export function autonomyLevelGuard(action, ctx = {}) {
   };
 }
 
+// Guard 7: Enforce human approval and fail-closed escalation on approval timeout
 export function approvalGuard(action, ctx = {}) {
   if (ctx.approvalTimedOut === true) {
     return {

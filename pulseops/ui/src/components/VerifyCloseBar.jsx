@@ -2,12 +2,14 @@ import React, { useState } from "react";
 import { CheckCircle2, Lock, RotateCcw, ShieldCheck } from "lucide-react";
 import { formatBst } from "../utils/time.js";
 
+// Displays cause/symptom timestamps, hold-period verification, and human-only closure controls
 export default function VerifyCloseBar({ incident, onVerifyRecovery, onCloseIncident }) {
   const [rationale, setRationale] = useState("");
   const [busy, setBusy] = useState(false);
 
   if (!incident) return null;
 
+  // Submit hold-period verification result (recovered vs revert to PLANNING)
   const handleVerify = async (recovered) => {
     setBusy(true);
     try {
@@ -17,6 +19,7 @@ export default function VerifyCloseBar({ incident, onVerifyRecovery, onCloseInci
     }
   };
 
+  // Attempt human incident closure (FSM rejects if unverified)
   const handleClose = async () => {
     setBusy(true);
     try {

@@ -4,6 +4,7 @@ import { DEFAULT_AGENT_CONFIG } from "../core/config.js";
 
 const ajv = new Ajv({ allErrors: true, strict: false });
 
+// JSON Schema enforced on every structured reasoning output
 const MODEL_PROPOSAL_SCHEMA = {
   type: "object",
   required: ["action", "evidence"],
@@ -197,6 +198,7 @@ export function createBudgetGuardrail(budgetsInput = DEFAULT_AGENT_CONFIG.budget
       };
     },
 
+    // Enforce max step count, token budget, and wall-clock limit per step
     checkStepBudget(addTokens = 0) {
       steps += 1;
       tokens += addTokens;
@@ -226,6 +228,7 @@ export function createBudgetGuardrail(budgetsInput = DEFAULT_AGENT_CONFIG.budget
       return { passed: true, guardrail: "BudgetLoopGuardrail", reason: "Within step/token/time budget" };
     },
 
+    // Track and cap total tool invocations per analysis run
     recordToolCall() {
       toolCalls += 1;
       if (toolCalls > budgets.maxToolCalls) {
@@ -238,6 +241,7 @@ export function createBudgetGuardrail(budgetsInput = DEFAULT_AGENT_CONFIG.budget
       return { passed: true, guardrail: "BudgetLoopGuardrail", reason: "Within tool call budget" };
     },
 
+    // Detect repeated identical plan proposals and trip loop escalation
     recordPlanSignature(signature) {
       const nextCount = (planCounts.get(signature) || 0) + 1;
       planCounts.set(signature, nextCount);

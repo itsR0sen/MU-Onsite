@@ -9,10 +9,12 @@ export function createQueryBudget({ maxQueriesPerCycle = 20, cacheTtlMs = 15000 
   const cache = new Map();
 
   return {
+    // Reset per-cycle query counter at the start of a new analysis pass
     resetCycle() {
       queriesInCycle = 0;
     },
 
+    // Serve from short-TTL cache if valid, otherwise enforce per-cycle query cap
     async execute(cacheKey, fetchFn) {
       totalRequests += 1;
       const now = Date.now();
@@ -36,6 +38,7 @@ export function createQueryBudget({ maxQueriesPerCycle = 20, cacheTtlMs = 15000 
       return { ok: true, fromCache: false, value };
     },
 
+    // Return query budget consumption and cache hit metrics
     getStats() {
       return {
         queriesPerCycle: queriesInCycle,

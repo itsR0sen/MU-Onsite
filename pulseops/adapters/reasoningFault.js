@@ -18,6 +18,7 @@ export function createReasoningFaultAdapter({ faultsPath = DEFAULT_FAULTS_PATH }
   return {
     name: "fault",
 
+    // Return all pre-recorded faulty LLM outputs for guardrail verification
     getAllFaultOutputs() {
       return data.outputs || [];
     },
@@ -34,6 +35,7 @@ export function createReasoningFaultAdapter({ faultsPath = DEFAULT_FAULTS_PATH }
       return item;
     },
 
+    // Run baseline rules reasoning while attaching fault fixtures for Scenario R
     async classifyAndExplain(input = {}) {
       const base = await rules.classifyAndExplain(input);
       return {

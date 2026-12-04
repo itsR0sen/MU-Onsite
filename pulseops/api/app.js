@@ -1,5 +1,6 @@
 import express from "express";
 
+// Wrap async Express route handlers to forward rejections to error middleware
 function asyncHandler(fn) {
   return (req, res, next) => {
     Promise.resolve(fn(req, res, next)).catch(next);
@@ -22,6 +23,7 @@ export function createApp(container) {
 
   const router = express.Router();
 
+  // Health, readiness, OpenMetrics, service catalog, and SLO routes
   router.get("/healthz", (req, res) => {
     res.json({ ok: true, instanceId });
   });
@@ -67,6 +69,7 @@ export function createApp(container) {
     })
   );
 
+  // Scenario replay and raw observation/revision inspection routes
   router.post(
     "/scenarios/:id/replay",
     asyncHandler(async (req, res) => {
@@ -95,6 +98,7 @@ export function createApp(container) {
     })
   );
 
+  // Incident lifecycle routes: list, inspect, attribute, approve, act, verify, and close
   router.get(
     "/incidents",
     asyncHandler(async (req, res) => {
@@ -189,6 +193,7 @@ export function createApp(container) {
     })
   );
 
+  // Audit history, global kill switch, and platform meta-health routes
   router.get(
     "/history/:entityId",
     asyncHandler(async (req, res) => {

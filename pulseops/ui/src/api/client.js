@@ -3,6 +3,7 @@ import { previewStore } from "./mockStore.js";
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || "/api").replace(/\/$/, "");
 let backendOnline = null; // null = unknown, true = live Express API, false = preview mode
 
+// Build a structured API error mirroring backend { error, message, detail } payloads
 function buildError(status, payload) {
   const err = new Error(payload?.message || `Request failed (${status})`);
   err.status = status;
@@ -10,7 +11,12 @@ function buildError(status, payload) {
   return err;
 }
 
+<<<<<<< HEAD
 async function tryLiveFetch(path, { method = "GET", body, role = "SRE", timeoutMs = 4000 } = {}) {
+=======
+// Execute HTTP call against the Express API and detect offline/HTML proxy responses
+async function tryLiveFetch(path, { method = "GET", body, role = "SRE" } = {}) {
+>>>>>>> 9d842a8 (rosen's-update)
   const res = await fetch(`${API_BASE}${path}`, {
     method,
     headers: {
@@ -52,6 +58,7 @@ async function tryLiveFetch(path, { method = "GET", body, role = "SRE", timeoutM
   return json ?? text;
 }
 
+// Route API calls to live backend with seamless fallback to local previewStore
 async function callWithFallback(path, options, previewFn) {
   if (backendOnline === false) {
     return previewFn();
@@ -71,6 +78,7 @@ async function callWithFallback(path, options, previewFn) {
   }
 }
 
+// Unified frontend API facade covering readiness, SLOs, incidents, actions, and health
 export const api = {
   async getReadyz() {
     try {

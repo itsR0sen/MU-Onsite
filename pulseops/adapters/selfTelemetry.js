@@ -33,6 +33,7 @@ export function createSelfTelemetry({
       degradedMode = degraded ? 1 : 0;
     },
 
+    // Record pipeline stage latency/tokens and emit best-effort OTLP trace span
     async recordStageSpan({ stage, durationMs = 0, tokens = 0, attributes = {} } = {}) {
       stageDurationSumMs += Number(durationMs || 0);
       stageDurationCount += 1;
@@ -88,6 +89,7 @@ export function createSelfTelemetry({
       return [...recentSpans];
     },
 
+    // Format internal counters and gauges in Prometheus OpenMetrics text format
     renderOpenMetrics() {
       return [
         "# HELP pulseops_requests_total Total HTTP requests handled by this PulseOps API instance",

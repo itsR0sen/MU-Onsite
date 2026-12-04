@@ -8,6 +8,7 @@ export function createRemediationSimAdapter() {
   return {
     name: "sim",
 
+    // Simulate a remediation diff without mutating cluster state
     async dryRun(req = {}) {
       return {
         ok: true,
@@ -24,6 +25,7 @@ export function createRemediationSimAdapter() {
       };
     },
 
+    // Apply remediation value to simulated cluster map and record history
     async execute(req = {}) {
       const targetKey = req.target || "DestinationRule/ledger-service";
       const prevState = clusterObjects.get(targetKey) ?? req.fromValue ?? "20";
@@ -44,6 +46,7 @@ export function createRemediationSimAdapter() {
       return record;
     },
 
+    // Roll back simulated cluster key to its pre-remediation value
     async compensate(req = {}) {
       const targetKey = req.target || "DestinationRule/ledger-service";
       const restoreTo = req.previousValue ?? "20";

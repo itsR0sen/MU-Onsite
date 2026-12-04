@@ -5,6 +5,7 @@ import { DEFAULT_SLO_CONFIG, normalizeSloConfig } from "./config.js";
  * Pure JS — zero external imports.
  */
 
+// Specification filter excluding canary rollout requests from user-visible SLI
 export class CanaryExclusion {
   constructor(rule = { id: "canary-route", enabled: true }) {
     this.id = rule.id || "canary-route";
@@ -22,6 +23,7 @@ export class CanaryExclusion {
   }
 }
 
+// Specification filter excluding mesh local rate-limit 429 (RL) rejections
 export class RateLimitExclusion {
   constructor(rule = { id: "mesh-local-rate-limit", enabled: true }) {
     this.id = rule.id || "mesh-local-rate-limit";
@@ -39,6 +41,7 @@ export class RateLimitExclusion {
   }
 }
 
+// Specification filter excluding internal retry attempts (attempt_number > 1)
 export class RetryOfFailedExclusion {
   constructor(rule = { id: "retried-attempt", enabled: true }) {
     this.id = rule.id || "retried-attempt";
@@ -57,6 +60,7 @@ export class RetryOfFailedExclusion {
   }
 }
 
+// Instantiate active exclusion specifications from SLO config rules
 export function buildExclusionSpecs(sloConfig) {
   const rules = sloConfig.exclusions || DEFAULT_SLO_CONFIG.exclusions;
   const specs = [];
@@ -68,10 +72,12 @@ export function buildExclusionSpecs(sloConfig) {
   return specs;
 }
 
+// Classify non-200/non-success outcomes as errors
 function isErrorOutcome(outcome) {
   return outcome !== "success" && outcome !== "ok" && outcome !== 200;
 }
 
+// Expand compact columnar fixture tables into row objects
 function expandIfCompact(observations) {
   if (Array.isArray(observations)) return observations;
   if (observations && Array.isArray(observations.columns) && Array.isArray(observations.rows)) {
@@ -118,6 +124,7 @@ export function evaluateSli(observations, sloConfigInput = DEFAULT_SLO_CONFIG, o
   let userVisibleTotal = 0;
   let userVisibleErrors = 0;
 
+  // Tally raw, canary, shed, retry, and user-visible counts across observations
   for (let i = 0; i < rows.length; i += 1) {
     const obs = rows[i];
     const failed = isErrorOutcome(obs.outcome);
@@ -159,6 +166,7 @@ export function evaluateSli(observations, sloConfigInput = DEFAULT_SLO_CONFIG, o
   const userVisibleErrorRate = userVisibleTotal > 0 ? userVisibleErrors / userVisibleTotal : 0;
   const userVisibleSli = 1 - userVisibleErrorRate;
 
+  // Compute counterfactual SLI showing what availability would be without each exclusion
   const exclusions = specs.map((spec) => {
     const counts = perSpecCounts.get(spec.id) || { total: 0, errors: 0 };
     const withoutTotal = userVisibleTotal + counts.total;
@@ -176,6 +184,7 @@ export function evaluateSli(observations, sloConfigInput = DEFAULT_SLO_CONFIG, o
   const burnShort = userVisibleErrorRate / errorBudgetAllowance;
   const burn1hCleanPrior = windowMinutes === 5 ? burnShort * (5 / 60) : burnShort;
 
+  // Evaluate 4-tier dual-window burn rates (short + long window agreement)
   const tiers = sloConfig.burnRateLadder.map((t) => {
     const shortRatio = windowMinutes <= t.shortMinutes ? 1 : Math.min(1, t.shortMinutes / windowMinutes);
     const longRatio = windowMinutes >= t.longMinutes ? 1 : windowMinutes / t.longMinutes;

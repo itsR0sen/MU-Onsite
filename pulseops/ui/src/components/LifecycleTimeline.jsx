@@ -1,6 +1,7 @@
 import React from "react";
 import { Check, GitBranch } from "lucide-react";
 
+// Ordered main lifecycle progression shown in the horizontal stepper
 const STAGES = [
   { id: "DETECTED", label: "Detected" },
   { id: "ATTRIBUTING", label: "Attributing" },
@@ -12,6 +13,7 @@ const STAGES = [
   { id: "RESOLVED", label: "Resolved" },
 ];
 
+// Visualizes the incident FSM progress and early-stop branch badges
 export default function LifecycleTimeline({ incident }) {
   if (!incident) return null;
 

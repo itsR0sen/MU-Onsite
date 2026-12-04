@@ -2,6 +2,7 @@
  * Pure Domain Configuration & Time Helpers (zero external imports).
  */
 
+// Default service catalog marking edge-path inclusion and SLI measurement point
 export const DEFAULT_SERVICES = Object.freeze([
   { name: "gateway-edge", team: "edge-platform", on_edge_path: true, measured_sli: true, role: "Edge ingress (SLI measured here)" },
   { name: "payments-api", team: "payments-core", on_edge_path: true, measured_sli: false, role: "Checkout & payout orchestrator" },
@@ -13,6 +14,7 @@ export const DEFAULT_SERVICES = Object.freeze([
   { name: "fx-rates-cache", team: "treasury-fx", on_edge_path: false, measured_sli: false, role: "Background cache warmer (lookalike off-path)" },
 ]);
 
+// Directed service dependency graph used for edge-path blast radius traversal
 export const DEFAULT_DEPENDENCY_GRAPH = Object.freeze({
   "gateway-edge": ["payments-api"],
   "payments-api": ["ledger-service", "kyc-service", "fx-rates-service"],
@@ -24,6 +26,7 @@ export const DEFAULT_DEPENDENCY_GRAPH = Object.freeze({
   "fx-rates-cache": [],
 });
 
+// Default SLO objective, exclusion filters, 4-tier burn ladder, and safety policies
 export const DEFAULT_SLO_CONFIG = Object.freeze({
   service: "payments-api",
   edgePath: true,
@@ -58,6 +61,7 @@ export const DEFAULT_SLO_CONFIG = Object.freeze({
   },
 });
 
+// Default bounded agent settings: reasoning adapter, autonomy tiers, tools, and budgets
 export const DEFAULT_AGENT_CONFIG = Object.freeze({
   reasoning: {
     adapter: "rules",
@@ -169,6 +173,7 @@ export function normalizeSloConfig(rawConfig = {}) {
   };
 }
 
+// Parse human-readable duration strings (e.g. "5m", "1h", "3d") into minutes
 function parseDurationMinutes(label, fallback) {
   if (typeof label === "number") return label;
   const m = String(label || "").trim().match(/^(\d+(?:\.\d+)?)(m|h|d)$/i);
@@ -181,6 +186,7 @@ function parseDurationMinutes(label, fallback) {
   return fallback;
 }
 
+// Deep-clone plain config objects without mutating inputs
 function structuredCloneSafe(obj) {
   return JSON.parse(JSON.stringify(obj));
 }

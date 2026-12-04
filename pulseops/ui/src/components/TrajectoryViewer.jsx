@@ -9,15 +9,18 @@ import {
   Terminal,
 } from "lucide-react";
 
+// Interactive step-by-step replay viewer for bounded agent tool calls and guardrails
 export default function TrajectoryViewer({ incident, steps }) {
   const [cursor, setCursor] = useState(0);
   const [autoPlaying, setAutoPlaying] = useState(false);
 
+  // Reset step cursor to latest step when switching incidents
   useEffect(() => {
     setCursor(steps.length ? steps.length - 1 : 0);
     setAutoPlaying(false);
   }, [incident?.id, steps.length]);
 
+  // Auto-advance timer for live sequence playback
   useEffect(() => {
     if (!autoPlaying || steps.length === 0) return undefined;
     const timer = setInterval(() => {

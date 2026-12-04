@@ -1,12 +1,14 @@
 import React from "react";
 import { GitBranch, Layers, Shield } from "lucide-react";
 
+// Displays edge-path vs off-path services and active SLO/safety policy JSON
 export default function ServicesTab({ services, sloConfig }) {
   const edgeServices = (services || []).filter((s) => s.on_edge_path);
   const offPathServices = (services || []).filter((s) => !s.on_edge_path);
 
   return (
     <div className="space-y-4">
+      {/* Two-column service topology boundary */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <section className="card">
           <header className="card-header">
@@ -54,6 +56,7 @@ export default function ServicesTab({ services, sloConfig }) {
         </section>
       </div>
 
+      {/* Active SLO & Safety policy snapshot */}
       <section className="card">
         <header className="card-header">
           <h3 className="text-base font-semibold text-brand-800 flex items-center gap-2">

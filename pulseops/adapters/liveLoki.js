@@ -13,6 +13,7 @@ export function createLiveLokiAdapter({
   return {
     name: "live-loki",
 
+    // Query Loki range logs within the configured time window under query budget
     async queryLogs({ query = '{service_name="payments-api"}', startNs, endNs, limit = 100 } = {}) {
       const nowNs = BigInt(Date.now()) * 1000000n;
       const s = startNs || String(nowNs - 3600n * 1000000000n);
@@ -31,6 +32,7 @@ export function createLiveLokiAdapter({
           return { logs: [], joinGaps: [res.reason], budgetExceeded: true };
         }
 
+        // Flatten Loki stream entries into normalized log objects with response_flags
         const streams = res.value?.data?.result || [];
         const logs = [];
         let idx = 1;

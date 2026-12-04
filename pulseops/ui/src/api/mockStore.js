@@ -9,6 +9,7 @@ const LADDER_TIERS = [
   { tier: 4, long: "3d", short: "6h", threshold: 1.0 },
 ];
 
+// Catalog of Part I, Part II, Agentic, and Variant scenarios exposed in the UI selector
 export const SCENARIO_OPTIONS = [
   { id: "A", group: "Part I (A-H)", label: "A — Connection pool collapsed (200 -> 20)" },
   { id: "B", group: "Part I (A-H)", label: "B — Canary failing, user path clean" },
@@ -51,6 +52,7 @@ const SERVICES_DATA = [
   { name: "fx-rates-cache", team: "treasury-fx", on_edge_path: false, measured_sli: false, role: "Background cache warmer (lookalike off-path)" },
 ];
 
+// Compute in-browser edge SLI, exclusions, and burn tiers for preview fallback
 function computeSliFromCounts(rawSpec, objective) {
   const {
     rawTotal,
@@ -155,6 +157,7 @@ function computeSliFromCounts(rawSpec, objective) {
   };
 }
 
+// Build synthetic Part I/II/Variant scenario data for offline preview mode
 function buildScenarioFixture(scenarioId, readingMode = "corrected") {
   const isPart1 = readingMode === "part1";
   const baseTs = "2026-12-02T20:05:00Z"; // 2026-12-03T02:05:00+06:00 BST
@@ -1132,6 +1135,7 @@ class PreviewStore {
     return `apiVersion: openslo/v1\nkind: SLO\nmetadata:\n  name: payments-api-edge-availability\nspec:\n  service: payments-api\n  targetSuccessRate: ${this.objective}\n  timeWindow:\n    - duration: 30d\n      isRolling: true\n  budgetingMethod: Occurrences`;
   }
 
+  // Execute a scenario fixture and append initial detection/attribution events
   replayScenario(scenarioId, { readingMode = "corrected" } = {}) {
     const id = `INC-${String(this.counter++).padStart(3, "0")}`;
     const fx = buildScenarioFixture(scenarioId, readingMode);
@@ -1295,6 +1299,7 @@ class PreviewStore {
     return inc;
   }
 
+  // Enforce the 5-step REST validation order and idempotent replay in preview mode
   executeAction(id, body, role = "SRE") {
     // 1. Field validation (400/422)
     if (!body?.action || !body?.idempotencyKey) {
@@ -1385,6 +1390,7 @@ class PreviewStore {
     return inc;
   }
 
+  // Enforce VERIFYING + hold-period precondition before human-only incident closure
   closeIncident(id, { actor = "sre-operator", rationale = "" }) {
     const inc = this.incidents.find((i) => i.id === id);
     if (!inc) throw this._makeError(404, "NOT_FOUND", `Incident ${id} not found.`, "Check ID.");

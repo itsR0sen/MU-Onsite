@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { AlertCircle, Download, Flame, Info, SlidersHorizontal } from "lucide-react";
 import { formatNumber, formatPct } from "../utils/time.js";
 
+// Map burn rate relative to threshold to semantic gauge fill colors
 function getBurnBarColor(burn, threshold) {
   if (burn >= threshold) return "bg-[#DC2626]";
   if (burn >= threshold * 0.7) return "bg-[#D97706]";
@@ -14,6 +15,7 @@ const EXCLUSION_LABELS = {
   "retried-attempt": "Internal retry attempts",
 };
 
+// Displays raw vs user-visible SLI, exclusion counterfactuals, burn gauge, and 72h signals
 export default function ObserveCard({ incident, sloConfig, onUpdateObjective, onExportSlo }) {
   const sli = incident?.sli;
   const [objectiveInput, setObjectiveInput] = useState(String((sloConfig?.objective ?? 0.999) * 100));
@@ -32,6 +34,7 @@ export default function ObserveCard({ incident, sloConfig, onUpdateObjective, on
 
   if (!sli) return null;
 
+  // Apply new SLO objective target and trigger server-side SLI recomputation
   const handleApplyObjective = async (pctValue) => {
     const numPct = Number(pctValue);
     if (!Number.isFinite(numPct) || numPct <= 0 || numPct >= 100) return;

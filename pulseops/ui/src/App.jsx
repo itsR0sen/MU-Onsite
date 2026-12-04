@@ -13,6 +13,7 @@ import TrajectoryViewer from "./components/TrajectoryViewer.jsx";
 import PlatformHealthTab from "./components/PlatformHealthTab.jsx";
 import ServicesTab from "./components/ServicesTab.jsx";
 
+// Main Operator Console shell coordinating incident state, polling, and 4 views
 export default function App() {
   const [readyz, setReadyz] = useState(null);
   const [activeTab, setActiveTab] = useState("command");
@@ -28,6 +29,7 @@ export default function App() {
   const [replaying, setReplaying] = useState(false);
   const [feedback, setFeedback] = useState(null);
 
+  // Fetch incident details, audit history, and agent trajectory for the active incident
   const refreshSelected = useCallback(async (incId) => {
     if (!incId) return;
     const [detail, hist, traj] = await Promise.all([
@@ -40,6 +42,7 @@ export default function App() {
     setTrajectorySteps(traj.steps || []);
   }, []);
 
+  // Refresh platform readiness, incident list, SLO config, services, and meta-health
   const refreshAll = useCallback(
     async (preferId = null) => {
       const [rz, incRes, sloRes, svcRes, metaRes] = await Promise.all([
@@ -65,6 +68,7 @@ export default function App() {
     [refreshSelected, selectedId]
   );
 
+  // Initial load and 5s readiness polling loop
   useEffect(() => {
     refreshAll();
     const timer = setInterval(async () => {
@@ -104,6 +108,7 @@ export default function App() {
     }
   };
 
+  // Scenario replay, live SLO recomputation, and global kill-switch handlers
   const handleReplayScenario = async (scenarioId, readingMode) => {
     setReplaying(true);
     setFeedback(null);
@@ -155,6 +160,7 @@ export default function App() {
     }
   };
 
+  // Incident workflow handlers: autonomy, attribution, approval, execution, verify, close
   const handleChangeAutonomy = async (incId, autonomyLevel) => {
     try {
       await api.patchIncident(incId, { autonomyLevel }, role);
@@ -243,6 +249,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#F5FAFF] text-[#0B2540] flex flex-col">
+      {/* Global navigation, scenario runner, role selector, and kill-switch bar */}
       <TopCommandBar
         readyz={readyz}
         activeTab={activeTab}
@@ -255,6 +262,7 @@ export default function App() {
       />
 
       <main className="mx-auto w-full max-w-[1580px] px-5 py-4 flex-1 space-y-4">
+        {/* Degraded/read-only banner and transient action feedback toast */}
         {isDegradedMode && (
           <div className="rounded-lg border border-[#334155]/30 bg-[#E2E8F0] px-4 py-2.5 text-sm font-medium text-[#334155]">
             {readyz?.mode === "READ-ONLY"
@@ -302,6 +310,7 @@ export default function App() {
           </div>
         )}
 
+        {/* Active tab panels: Command Center, Trajectory Replay, Platform Health, Services */}
         {activeTab === "command" && (
           <div className="flex flex-col lg:flex-row gap-4 items-start">
             <IncidentList

@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { formatBst } from "../utils/time.js";
 
+// Displays HA instances, worker heartbeat, query budget, R13 alerts, R7 faults, and R14 PIR
 export default function PlatformHealthTab({ metaHealth, selectedIncident, onLoadPir }) {
   const [pirMarkdown, setPirMarkdown] = useState(null);
 
@@ -25,6 +26,7 @@ export default function PlatformHealthTab({ metaHealth, selectedIncident, onLoad
     );
   }
 
+  // Fetch and display Markdown Post-Incident Review for the selected incident
   const handleGeneratePir = async () => {
     if (!selectedIncident) return;
     try {

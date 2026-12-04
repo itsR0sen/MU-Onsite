@@ -13,8 +13,10 @@ import {
 } from "lucide-react";
 import { SCENARIO_OPTIONS } from "../api/mockStore.js";
 
+// Supported operator roles governing RBAC permissions
 const ROLES = ["SRE", "Platform Engineer", "Service Owner", "Manager"];
 
+// Top-level console tabs across operations, trajectory, platform health, and services
 const TABS = [
   { id: "command", label: "Incident Operations", icon: Activity },
   { id: "trajectory", label: "Agent Trajectory", icon: Terminal },
@@ -22,6 +24,7 @@ const TABS = [
   { id: "services", label: "Service Catalog", icon: Layers },
 ];
 
+// Sticky command bar for scenario replay, reading mode, role switching, and L0 kill switch
 export default function TopCommandBar({
   readyz,
   activeTab,
@@ -36,6 +39,7 @@ export default function TopCommandBar({
   const [readingMode, setReadingMode] = useState("corrected");
   const [confirmKill, setConfirmKill] = useState(false);
 
+  // Group scenario fixtures by Part I, Part II, Agentic, and Variants for optgroups
   const groupedScenarios = SCENARIO_OPTIONS.reduce((acc, opt) => {
     if (!acc[opt.group]) acc[opt.group] = [];
     acc[opt.group].push(opt);

@@ -13,6 +13,7 @@ export function createLivePrometheusAdapter({
   const cleanUrl = String(baseUrl).replace(/\/$/, "");
   const lastProcessedOffset = new Map(); // seriesKey -> last timestamp (epoch seconds)
 
+  // Execute a timed HTTP GET request against Prometheus HTTP API
   async function fetchJson(endpoint) {
     const res = await fetch(`${cleanUrl}${endpoint}`, {
       signal: AbortSignal.timeout(timeoutMs),
@@ -21,6 +22,7 @@ export function createLivePrometheusAdapter({
     return res.json();
   }
 
+  // Filter out points already processed to prevent duplicate counting on outage catch-up
   function deduplicateCatchUp(seriesId, points = []) {
     const lastTs = lastProcessedOffset.get(seriesId) ?? -Infinity;
     const fresh = [];
@@ -47,6 +49,7 @@ export function createLivePrometheusAdapter({
       return lastProcessedOffset.get(seriesId) ?? null;
     },
 
+    // Query PromQL matrix series over a time range with catch-up deduplication
     async queryRange({ query, start, end, step = "60s" } = {}) {
       const q = encodeURIComponent(query || "up");
       const s = encodeURIComponent(start || Math.floor((Date.now() - 3600000) / 1000));
@@ -82,6 +85,7 @@ export function createLivePrometheusAdapter({
       }
     },
 
+    // Fetch matching metric series metadata from Prometheus
     async listSeries(match = "istio_requests_total") {
       const cacheKey = `prom:series:${match}`;
       try {
@@ -95,6 +99,7 @@ export function createLivePrometheusAdapter({
       }
     },
 
+    // Query Prometheus exemplars and flag dropped_exemplars when absent
     async queryExemplars({ query, start, end } = {}) {
       const q = encodeURIComponent(query || "istio_requests_total");
       const s = encodeURIComponent(start || Math.floor((Date.now() - 300000) / 1000));

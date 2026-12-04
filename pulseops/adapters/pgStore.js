@@ -16,6 +16,7 @@ export function createPgStore({ connectionString, pool: externalPool } = {}) {
       idleTimeoutMillis: 10000,
     });
 
+  // Run a callback inside an ACID PostgreSQL transaction with automatic rollback
   async function withTx(fn) {
     const client = await pool.connect();
     try {
@@ -31,6 +32,7 @@ export function createPgStore({ connectionString, pool: externalPool } = {}) {
     }
   }
 
+  // Map a database incidents row and JSONB columns into canonical domain shape
   function mapIncidentRow(row) {
     if (!row) return null;
     const flags = row.flags || {};
@@ -60,6 +62,7 @@ export function createPgStore({ connectionString, pool: externalPool } = {}) {
     };
   }
 
+  // Map a database actions row into canonical action shape
   function mapActionRow(row) {
     if (!row) return null;
     return {
@@ -295,6 +298,7 @@ export function createPgStore({ connectionString, pool: externalPool } = {}) {
       return rows.map(mapActionRow);
     },
 
+    // Atomically insert action, enqueue outbox message, and append audit event in one transaction
     async recordActionAndOutbox({ incidentId, actionRecord, outboxTopic, outboxPayload, event }) {
       return withTx(async (client) => {
         await client.query(
@@ -349,6 +353,7 @@ export function createPgStore({ connectionString, pool: externalPool } = {}) {
       return mapActionRow(rows[0]);
     },
 
+    // Claim next pending outbox job with FOR UPDATE SKIP LOCKED for HA worker safety
     async claimNextOutbox() {
       return withTx(async (client) => {
         const { rows } = await client.query(

@@ -24,6 +24,7 @@ import { runWorkerTick } from "../worker/main.js";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CONFIG_DIR = path.resolve(__dirname, "../config");
 
+// Load YAML config file if present, falling back to example config or in-memory defaults
 function loadYamlWithFallback(primaryName, exampleName, defaults) {
   for (const fname of [primaryName, exampleName]) {
     const p = path.join(CONFIG_DIR, fname);
@@ -55,12 +56,14 @@ export function createContainer(overrides = {}) {
     },
   };
 
+  // Select persistence adapter: PostgreSQL when DATABASE_URL is set, otherwise in-memory
   const dbUrl = overrides.databaseUrl ?? process.env.DATABASE_URL ?? "";
   const store =
     overrides.store ||
     (dbUrl.startsWith("postgres") ? createPgStore({ connectionString: dbUrl }) : createMemoryStore());
   assertPortContract("AuditStore", store);
 
+  // Wire ReasoningPort (rules, circuit-broken LLM, or Scenario R fault adapter)
   const reasoningMode = overrides.reasoningAdapter || process.env.REASONING_ADAPTER || rawAgent.reasoning?.adapter || "rules";
   const provider = process.env.LLM_PROVIDER || rawAgent.reasoning?.llm?.provider || "ollama";
   const rawModel = rawAgent.reasoning?.llm?.model;
@@ -84,6 +87,7 @@ export function createContainer(overrides = {}) {
       : createReasoningRulesAdapter());
   assertPortContract("ReasoningPort", reasoning);
 
+  // Wire RemediationPort (simulated cluster vs local bare Git PR adapter)
   const remMode = overrides.remediationAdapter || process.env.REMEDIATION_ADAPTER || "sim";
   const remediation =
     overrides.remediation ||
@@ -101,6 +105,7 @@ export function createContainer(overrides = {}) {
   const queryBudget = overrides.queryBudget || createQueryBudget({ maxQueriesPerCycle: 20 });
   const selfTelemetry = overrides.selfTelemetry || createSelfTelemetry({ instanceId });
 
+  // Wire optional live Prometheus/Loki/Tempo adapters with shared query budget
   const telemetryMode = overrides.telemetryAdapter || process.env.TELEMETRY_ADAPTER || "fixture";
   const liveTelemetry =
     telemetryMode === "live"
@@ -127,6 +132,7 @@ export function createContainer(overrides = {}) {
     instanceId,
   };
 
+  // Assemble driving IncidentCommand service and verify its port contract
   const processOutboxTick = () => runWorkerTick(container);
 
   const incidentService = createIncidentService({

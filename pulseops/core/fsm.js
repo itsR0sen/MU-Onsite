@@ -3,6 +3,7 @@
  * Pure JS — zero external imports.
  */
 
+// Canonical ordered lifecycle states for an incident
 export const INCIDENT_STATES = Object.freeze([
   "DETECTED",
   "ATTRIBUTING",
@@ -16,6 +17,7 @@ export const INCIDENT_STATES = Object.freeze([
   "ESCALATED",
 ]);
 
+// Allowed state-to-state transition graph enforcing strict lifecycle discipline
 export const ALLOWED_TRANSITIONS = Object.freeze({
   DETECTED: ["ATTRIBUTING", "NEEDS_REVIEW", "ESCALATED"],
   ATTRIBUTING: ["ATTRIBUTED", "NEEDS_REVIEW", "ESCALATED"],
