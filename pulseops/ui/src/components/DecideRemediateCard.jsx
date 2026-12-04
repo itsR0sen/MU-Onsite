@@ -58,12 +58,8 @@ export default function DecideRemediateCard({
     }
   };
 
-<<<<<<< HEAD
-  const handleExecute = async (actionItem, overrideKey = null) => {
-=======
   // Execute remediation action or replay previous idempotencyKey to verify exact-once semantics
-  const handleExecute = async (actionItem, reuseKey = false) => {
->>>>>>> 9d842a8 (rosen's-update)
+  const handleExecute = async (actionItem, overrideKey = null) => {
     setBusy(true);
     const key = overrideKey || `key-${incident.id}-${actionItem.action}-${Date.now()}`;
     try {

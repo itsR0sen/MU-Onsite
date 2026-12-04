@@ -11,12 +11,8 @@ function buildError(status, payload) {
   return err;
 }
 
-<<<<<<< HEAD
-async function tryLiveFetch(path, { method = "GET", body, role = "SRE", timeoutMs = 4000 } = {}) {
-=======
 // Execute HTTP call against the Express API and detect offline/HTML proxy responses
-async function tryLiveFetch(path, { method = "GET", body, role = "SRE" } = {}) {
->>>>>>> 9d842a8 (rosen's-update)
+async function tryLiveFetch(path, { method = "GET", body, role = "SRE", timeoutMs = 4000 } = {}) {
   const res = await fetch(`${API_BASE}${path}`, {
     method,
     headers: {

@@ -132,7 +132,6 @@ export default function AttributeCard({ incident, onSubmitAttribution }) {
       </header>
 
       <div className="p-4 space-y-4">
-<<<<<<< HEAD
         {incident.llmReasoning && incident.llmReasoning.guardrailStatus !== "RULES_ONLY" && (
           <div className="space-y-2">
             {incident.llmReasoning.guardrailStatus === "ACCEPTED" && (
@@ -205,9 +204,7 @@ export default function AttributeCard({ incident, onSubmitAttribution }) {
           </div>
         )}
 
-=======
         {/* Quarantined prompt-injection alert banner (Scenario Q) */}
->>>>>>> 9d842a8 (rosen's-update)
         {incident.promptInjectionDetected && (
           <div className="rounded-lg border border-[#B91C1C]/35 bg-[#FEE2E2] p-3.5 space-y-2">
             <div className="flex items-center gap-2 text-sm font-semibold text-[#B91C1C]">
