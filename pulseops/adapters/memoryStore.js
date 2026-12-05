@@ -475,6 +475,13 @@ export function createMemoryStore() {
       }
     },
 
+    async saveEvaluationTrajectorySteps(evaluationId, steps = []) {
+      assertHealthy();
+      const bundle = evaluations.get(evaluationId);
+      if (!bundle) return;
+      bundle.trajectorySteps = structuredClone(steps);
+    },
+
     async saveVerificationTx({ evaluationId, verification, auditEvent, beforeAuditHook = null }) {
       assertHealthy();
       const bundle = evaluations.get(evaluationId);
@@ -495,6 +502,13 @@ export function createMemoryStore() {
           payload: auditEvent.payload || {},
         });
       }
+    },
+
+    async saveEvaluationTrajectorySteps(evaluationId, steps = []) {
+      assertHealthy();
+      const bundle = evaluations.get(evaluationId);
+      if (!bundle) return;
+      bundle.trajectorySteps = structuredClone(steps);
     },
 
     async getEvaluationProgressBundle(evaluationId) {

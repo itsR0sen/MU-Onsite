@@ -3,6 +3,7 @@ import { nowUtcIso } from "../api/serializers/timestamps.js";
 import { decodeUploadedArtifacts } from "../adapters/evidenceParser.js";
 import { runDeterministicEvaluationPipeline } from "../core/evaluationPipeline.js";
 import { evaluateEvaluationSafetyChain } from "../core/safetyChain.js";
+import { runBoundedAgent } from "../agent/loop.js";
 
 /**
  * Claim and run one pending evaluation outbox job (`evaluation.run`) using
@@ -11,7 +12,15 @@ import { evaluateEvaluationSafetyChain } from "../core/safetyChain.js";
  * stages, and skips already-completed stages so restarts resume cleanly.
  */
 export async function runOutboxWorkerTick(container, options = {}) {
-  const { store, evidenceStorage, clock, sloConfig, agentConfig } = container;
+  const {
+    store,
+    evidenceStorage,
+    reasoning,
+    toolRegistry,
+    clock,
+    sloConfig,
+    agentConfig,
+  } = container;
   if (typeof store.claimNextEvaluationJob !== "function") {
     return { processed: false, reason: "unsupported_store" };
   }
@@ -167,12 +176,112 @@ export async function runOutboxWorkerTick(container, options = {}) {
       } else if (def.id === "correlate") {
         detail = `Correlated ${outputs.correlatedTraceCount} trace group(s) across uploaded evidence.`;
       } else if (def.id === "attribute") {
+        let advisorySummary = null;
+        const unknownsOut = [...(outputs.evaluationPatch.unknowns || [])];
+
+        if (reasoning && toolRegistry) {
+          const validIds = new Set();
+          for (const ev of outputs.evidence) {
+            validIds.add(ev.evidence_id);
+            if (ev.payload?.id) validIds.add(String(ev.payload.id));
+            if (ev.payload?.sha) validIds.add(String(ev.payload.sha));
+          }
+
+          let reasoningOut = null;
+          try {
+            reasoningOut = await reasoning.classifyAndExplain({
+              metrics: outputs.normalized.metrics,
+              logs: outputs.normalized.logs,
+              traces: outputs.normalized.traces,
+              changeEvents: outputs.normalized.changes,
+              validEvidenceIds: [...validIds],
+            });
+          } catch (llmErr) {
+            reasoningOut = {
+              adapter: "rules (llm fallback)",
+              degraded: true,
+              degradedReason: `LLM reasoning error (${llmErr?.message || "unknown"}); deterministic results preserved`,
+              llmMeta: {
+                provider: reasoning.provider || "llm",
+                model: reasoning.model || "unknown",
+                latencyMs: 0,
+                tokens: null,
+                rawOutput: null,
+                fallback: true,
+                error: llmErr?.message || "LLM reasoning failed",
+              },
+            };
+          }
+
+          if (reasoningOut?.degraded && reasoningOut?.degradedReason) {
+            unknownsOut.push(reasoningOut.degradedReason);
+          }
+
+          const collectedSteps = [];
+          const agentStoreShim = {
+            getPlatformState: (k, fb) => store.getPlatformState(k, fb),
+            saveTrajectoryStep: async (_id, stepRec) => {
+              collectedSteps.push({ ...stepRec, createdAt: nowUtcIso(clock) });
+            },
+          };
+
+          const policyAutonomy = outputs.evaluationPatch.decision?.autonomy_level || "L1";
+          const agentRes = await runBoundedAgent({
+            incidentId: evalId,
+            scenarioId: bundle.evaluation.profile_key || "live",
+            fixture: {
+              title: outputs.evaluationPatch.title,
+              kind: outputs.normalized.counters?.length > 0 ? "part2" : "part1",
+              logs: outputs.normalized.logs,
+              traces: outputs.normalized.traces,
+              changeEvents: outputs.normalized.changes,
+            },
+            attribution: outputs.attribution,
+            safetySummary: {
+              allowed: outputs.safetyResult?.actionable,
+              shouldEscalate: false,
+              blockingGuard: outputs.safetyResult?.blockingGuard,
+            },
+            validEvidenceIds: validIds,
+            store: agentStoreShim,
+            toolRegistry,
+            reasoningPort: reasoning,
+            llmMeta: reasoningOut?.llmMeta || null,
+            degradedReason: reasoningOut?.degradedReason || null,
+            agentConfig,
+            currentAutonomy: policyAutonomy,
+          });
+
+          if (typeof store.saveEvaluationTrajectorySteps === "function") {
+            await store.saveEvaluationTrajectorySteps(evalId, collectedSteps);
+          }
+
+          if (
+            agentRes.llmDecision?.accepted &&
+            agentRes.llmDecision?.guardrailPassed &&
+            agentRes.llmDecision?.summary
+          ) {
+            advisorySummary = String(agentRes.llmDecision.summary);
+          } else if (agentRes.llmDecision && agentRes.llmDecision.guardrailPassed === false) {
+            unknownsOut.push(
+              `Advisory LLM proposal rejected by ${agentRes.llmDecision.rejectedBy || "Guardrail"}; deterministic attribution retained.`
+            );
+          }
+        }
+
+        if (advisorySummary && outputs.evaluationPatch.decision) {
+          outputs.evaluationPatch.decision = {
+            ...outputs.evaluationPatch.decision,
+            reasoning: `${outputs.evaluationPatch.decision.reasoning} Advisory analysis: ${advisorySummary}`,
+          };
+        }
+
         await store.saveStageOutputs(evalId, {
           hypotheses: outputs.hypotheses,
           evaluationPatch: {
             sources_searched: outputs.evaluationPatch.sources_searched,
             prompt_injections: outputs.evaluationPatch.prompt_injections,
-            unknowns: outputs.evaluationPatch.unknowns,
+            unknowns: [...new Set(unknownsOut)],
             updated_at: nowUtcIso(clock),
           },
         });

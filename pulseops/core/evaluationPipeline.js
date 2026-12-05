@@ -514,6 +514,9 @@ export function runDeterministicEvaluationPipeline({
     findings,
     hypotheses,
     correlatedTraceCount: traceIds.length,
+    normalized: norm,
+    attribution,
+    safetyResult,
     evaluationPatch: {
       title: isAttributed
         ? `${targetObj} (${decodedFiles[0]?.originalName || "evidence bundle"})`
@@ -528,7 +531,7 @@ export function runDeterministicEvaluationPipeline({
         { source: "k8s_audit", hits: norm.changes.filter((c) => c.source === "k8s_audit").length },
         { source: "feature_flag", hits: norm.changes.filter((c) => c.source === "feature_flag").length },
       ],
-      prompt_injections: (attribution.promptInjections || []).map((p) => ({
+      prompt_injections: (attribution.promptInjectionDetected || []).map((p) => ({
         source: String(p.source),
         snippet: String(p.snippet || ""),
       })),

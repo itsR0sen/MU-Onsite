@@ -847,6 +847,31 @@ export function createPgEvaluationRepository({ pool, withTx }) {
       });
     },
 
+    async saveEvaluationTrajectorySteps(evaluationId, steps = []) {
+      return withTx(async (client) => {
+        await client.query(`DELETE FROM trajectory_steps WHERE evaluation_id = $1`, [evaluationId]);
+        for (const s of steps) {
+          await client.query(
+            `INSERT INTO trajectory_steps (
+               evaluation_id, step, phase, tool, args, guardrail, result, duration_ms, tokens, created_at
+             ) VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7, $8, $9, $10)`,
+            [
+              evaluationId,
+              Number(s.step ?? 1),
+              String(s.phase || "Observe"),
+              String(s.tool || "noop"),
+              JSON.stringify(s.args ?? {}),
+              JSON.stringify(s.guardrail || { name: "ToolGuardrail", passed: true, reason: "" }),
+              String(s.result ?? ""),
+              Number(s.durationMs ?? s.duration_ms ?? 0),
+              Number(s.tokens ?? 0),
+              s.createdAt || new Date().toISOString(),
+            ]
+          );
+        }
+      });
+    },
+
     async getEvaluationProgressBundle(evaluationId) {
       const evalRes = await pool.query(`SELECT * FROM evaluations WHERE id = $1`, [evaluationId]);
       if (evalRes.rows.length === 0) return null;
@@ -882,6 +907,7 @@ export function createPgEvaluationRepository({ pool, withTx }) {
         safRes,
         appRes,
         verRes,
+        trajRes,
       ] = await Promise.all([
         pool.query(`SELECT * FROM submitted_files WHERE evaluation_id = $1 ORDER BY created_at ASC, id ASC`, [evaluationId]),
         pool.query(`SELECT * FROM evaluation_stages WHERE evaluation_id = $1 ORDER BY stage_index ASC`, [evaluationId]),
@@ -894,6 +920,7 @@ export function createPgEvaluationRepository({ pool, withTx }) {
         pool.query(`SELECT * FROM safety_checks WHERE evaluation_id = $1 ORDER BY id ASC`, [evaluationId]).catch(() => ({ rows: [] })),
         pool.query(`SELECT * FROM approvals WHERE evaluation_id = $1 ORDER BY decided_at DESC, id DESC LIMIT 1`, [evaluationId]).catch(() => ({ rows: [] })),
         pool.query(`SELECT * FROM verifications WHERE evaluation_id = $1 LIMIT 1`, [evaluationId]).catch(() => ({ rows: [] })),
+        pool.query(`SELECT * FROM trajectory_steps WHERE evaluation_id = $1 ORDER BY step ASC, id ASC`, [evaluationId]).catch(() => ({ rows: [] })),
       ]);
 
       const decRow = decRes.rows[0];
@@ -1026,7 +1053,16 @@ export function createPgEvaluationRepository({ pool, withTx }) {
           occurred_at: new Date(r.occurred_at).toISOString(),
           payload: r.payload || {},
         })),
-        trajectorySteps: [],
+        trajectorySteps: trajRes.rows.map((r) => ({
+          step: Number(r.step),
+          phase: r.phase,
+          tool: r.tool,
+          args: r.args || {},
+          guardrail: r.guardrail || { name: "ToolGuardrail", passed: true, reason: "" },
+          result: r.result || "",
+          durationMs: Number(r.duration_ms ?? 0),
+          tokens: Number(r.tokens ?? 0),
+        })),
       };
     },
 

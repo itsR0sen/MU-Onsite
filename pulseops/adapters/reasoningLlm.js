@@ -7,13 +7,22 @@ import { createReasoningRulesAdapter } from "./reasoningRules.js";
  */
 export function createReasoningLlmAdapter({
   provider = process.env.LLM_PROVIDER || "ollama",
-  model = process.env.LLM_MODEL || (provider === "gemini" ? "gemini-3.5-flash-lite" : "qwen2.5:3b"),
+  model = process.env.LLM_MODEL ||
+    (provider === "gemini"
+      ? "gemini-3.5-flash-lite"
+      : provider === "anthropic"
+      ? "claude-sonnet-4-20250514"
+      : "qwen2.5:3b"),
   endpoint = process.env.LLM_ENDPOINT ||
     (provider === "gemini"
       ? "https://generativelanguage.googleapis.com/v1beta/openai"
+      : provider === "anthropic"
+      ? "https://api.anthropic.com"
       : "http://localhost:11434"),
-  apiKey = process.env.LLM_API_KEY || process.env.GEMINI_API_KEY || "",
+  apiKey = process.env.LLM_API_KEY || process.env.ANTHROPIC_API_KEY || process.env.GEMINI_API_KEY || "",
   timeoutMs = Number(process.env.LLM_TIMEOUT_MS || 30000),
+  maxRetries = 1,
+  retryDelayMs = 80,
   failureThreshold = 2,
   cooldownMs = 30000,
   fallbackAdapter = createReasoningRulesAdapter(),
@@ -42,15 +51,20 @@ export function createReasoningLlmAdapter({
     for (const e of base?.attribution?.evidence || []) {
       if (e?.id) ids.add(String(e.id));
     }
+    for (const extraId of input.validEvidenceIds || []) {
+      if (extraId) ids.add(String(extraId));
+    }
     return [...ids];
   }
 
-  // Send bounded, delimited telemetry payload to Ollama or OpenAI-compatible chat endpoint
-  async function callRemoteLlm(input, validEvidenceIds, base) {
+  // Send bounded, delimited telemetry payload to Ollama, Anthropic Messages, or OpenAI-compatible chat endpoint
+  async function callRemoteLlmOnce(input, validEvidenceIds, base) {
     const cleanBase = String(endpoint).replace(/\/$/, "");
     let url;
     if (provider === "ollama") {
       url = `${cleanBase}/api/chat`;
+    } else if (provider === "anthropic") {
+      url = cleanBase.endsWith("/messages") ? cleanBase : `${cleanBase}/v1/messages`;
     } else if (cleanBase.endsWith("/chat/completions")) {
       url = cleanBase;
     } else if (cleanBase.endsWith("/v1") || cleanBase.endsWith("/openai")) {
@@ -58,8 +72,14 @@ export function createReasoningLlmAdapter({
     } else {
       url = `${cleanBase}/v1/chat/completions`;
     }
+
     const headers = { "Content-Type": "application/json" };
-    if (apiKey && apiKey !== "CHANGE_ME") {
+    if (provider === "anthropic") {
+      if (apiKey && apiKey !== "CHANGE_ME") {
+        headers["x-api-key"] = apiKey;
+      }
+      headers["anthropic-version"] = "2023-06-01";
+    } else if (apiKey && apiKey !== "CHANGE_ME") {
       headers.Authorization = `Bearer ${apiKey}`;
     }
 
@@ -83,26 +103,37 @@ export function createReasoningLlmAdapter({
       changes: (input.changeEvents || []).slice(0, 8),
     };
 
+    const userText = `<untrusted_telemetry_data>${JSON.stringify(userPayload)}</untrusted_telemetry_data>`;
     const messages = [
       { role: "system", content: systemPrompt },
-      { role: "user", content: `<untrusted_telemetry_data>${JSON.stringify(userPayload)}</untrusted_telemetry_data>` },
+      { role: "user", content: userText },
     ];
 
-    const promptPayload =
-      provider === "ollama"
-        ? {
-            model,
-            stream: false,
-            format: "json",
-            options: { temperature: 0 },
-            messages,
-          }
-        : {
-            model,
-            temperature: 0,
-            response_format: { type: "json_object" },
-            messages,
-          };
+    let promptPayload;
+    if (provider === "ollama") {
+      promptPayload = {
+        model,
+        stream: false,
+        format: "json",
+        options: { temperature: 0 },
+        messages,
+      };
+    } else if (provider === "anthropic") {
+      promptPayload = {
+        model,
+        max_tokens: 1024,
+        temperature: 0,
+        system: systemPrompt,
+        messages: [{ role: "user", content: userText }],
+      };
+    } else {
+      promptPayload = {
+        model,
+        temperature: 0,
+        response_format: { type: "json_object" },
+        messages,
+      };
+    }
 
     const res = await fetch(url, {
       method: "POST",
@@ -111,9 +142,30 @@ export function createReasoningLlmAdapter({
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) {
-      throw new Error(`LLM HTTP ${res.status}`);
+      const err = new Error(`LLM HTTP ${res.status}`);
+      err.httpStatus = res.status;
+      throw err;
     }
     return res.json();
+  }
+
+  async function callRemoteLlm(input, validEvidenceIds, base) {
+    let lastErr = null;
+    for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+      try {
+        return await callRemoteLlmOnce(input, validEvidenceIds, base);
+      } catch (err) {
+        lastErr = err;
+        const transient = !err.httpStatus || err.httpStatus === 429 || err.httpStatus >= 500;
+        if (!transient || attempt >= maxRetries) {
+          throw err;
+        }
+        if (retryDelayMs > 0) {
+          await new Promise((r) => setTimeout(r, retryDelayMs));
+        }
+      }
+    }
+    throw lastErr;
   }
 
   return {
@@ -158,9 +210,10 @@ export function createReasoningLlmAdapter({
         const rawOutput =
           llmResponse?.choices?.[0]?.message?.content ??
           llmResponse?.message?.content ??
+          (Array.isArray(llmResponse?.content) ? llmResponse.content.map((b) => b.text || "").join("") : null) ??
           "";
-        const promptEval = Number(llmResponse?.prompt_eval_count || 0);
-        const evalCount = Number(llmResponse?.eval_count || 0);
+        const promptEval = Number(llmResponse?.prompt_eval_count || llmResponse?.usage?.input_tokens || 0);
+        const evalCount = Number(llmResponse?.eval_count || llmResponse?.usage?.output_tokens || 0);
         const totalTokens =
           promptEval + evalCount > 0
             ? promptEval + evalCount
