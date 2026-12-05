@@ -19,6 +19,7 @@ import { createLiveTempoAdapter } from "../adapters/liveTempo.js";
 import { createSelfTelemetry } from "../adapters/selfTelemetry.js";
 import { createToolRegistry } from "../agent/toolRegistry.js";
 import { createIncidentService } from "./incidentService.js";
+import { createStructuredLogger } from "./middleware/requestLogger.js";
 import { runWorkerTick } from "../worker/main.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -104,6 +105,7 @@ export function createContainer(overrides = {}) {
   const instanceId = overrides.instanceId || process.env.INSTANCE_ID || "api-1";
   const queryBudget = overrides.queryBudget || createQueryBudget({ maxQueriesPerCycle: 20 });
   const selfTelemetry = overrides.selfTelemetry || createSelfTelemetry({ instanceId });
+  const logger = overrides.logger || createStructuredLogger({ instanceId, level: overrides.logLevel });
 
   // Wire optional live Prometheus/Loki/Tempo adapters with shared query budget
   const telemetryMode = overrides.telemetryAdapter || process.env.TELEMETRY_ADAPTER || "fixture";
@@ -125,6 +127,7 @@ export function createContainer(overrides = {}) {
     toolRegistry,
     queryBudget,
     selfTelemetry,
+    logger,
     telemetryMode,
     liveTelemetry,
     sloConfig,

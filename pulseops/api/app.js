@@ -1,4 +1,5 @@
 import express from "express";
+import { createRequestLoggerMiddleware } from "./middleware/requestLogger.js";
 
 // Wrap async Express route handlers to forward rejections to error middleware
 function asyncHandler(fn) {
@@ -12,9 +13,10 @@ function asyncHandler(fn) {
  * and direct curl/supertest requests all resolve identically.
  */
 export function createApp(container) {
-  const { incidentService, instanceId, selfTelemetry } = container;
+  const { incidentService, instanceId, selfTelemetry, logger } = container;
   const app = express();
 
+  app.use(createRequestLoggerMiddleware({ logger, instanceId }));
   app.use(express.json({ limit: "2mb" }));
   app.use((req, res, next) => {
     if (selfTelemetry) selfTelemetry.recordHttpRequest();

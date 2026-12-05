@@ -30,7 +30,6 @@ export function createReasoningLlmAdapter({
     return state;
   }
 
-<<<<<<< HEAD
   function collectValidEvidenceIds(input, base) {
     const ids = new Set();
     for (const m of input.metrics || []) if (m?.id) ids.add(String(m.id));
@@ -46,11 +45,8 @@ export function createReasoningLlmAdapter({
     return [...ids];
   }
 
-  async function callRemoteLlm(input, validEvidenceIds, base) {
-=======
   // Send bounded, delimited telemetry payload to Ollama or OpenAI-compatible chat endpoint
-  async function callRemoteLlm(input) {
->>>>>>> 9d842a8 (rosen's-update)
+  async function callRemoteLlm(input, validEvidenceIds, base) {
     const cleanBase = String(endpoint).replace(/\/$/, "");
     let url;
     if (provider === "ollama") {

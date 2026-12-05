@@ -4,7 +4,6 @@ import { fileURLToPath } from "node:url";
 import { createContainer } from "./container.js";
 import { createApp } from "./app.js";
 
-<<<<<<< HEAD
 function loadDotEnv() {
   const __dirname = path.dirname(fileURLToPath(import.meta.url));
   const envPath = path.resolve(__dirname, "../.env");
@@ -29,10 +28,8 @@ function loadDotEnv() {
 
 loadDotEnv();
 
-=======
 // Compose hexagonal container and start stateless Express HTTP server
->>>>>>> 9d842a8 (rosen's-update)
-const port = Number(process.env.PORT || 8001);
+const port = Number(process.env.PORT || 8080);
 const instanceId = process.env.INSTANCE_ID || `api-${port}`;
 
 const container = createContainer({ instanceId });

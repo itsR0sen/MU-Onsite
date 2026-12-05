@@ -109,7 +109,6 @@ export function createIncidentService({
     return Boolean(ks?.enabled);
   }
 
-<<<<<<< HEAD
   function recomputeIncidentSafety(inc, sloConfig, killSwitch) {
     const primaryAction = inc.ladder?.[inc.ladder.length - 1] || inc.ladder?.[0] || {
       action: "open_revert_pr",
@@ -138,9 +137,7 @@ export function createIncidentService({
     return safety;
   }
 
-=======
   // Fail-closed guard: refuse any mutating operation when the primary store is unreachable
->>>>>>> 9d842a8 (rosen's-update)
   async function assertStoreReachable() {
     const ok = await store.ping();
     if (!ok) {
