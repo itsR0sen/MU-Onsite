@@ -482,6 +482,126 @@ export function createMemoryStore() {
       bundle.trajectorySteps = structuredClone(steps);
     },
 
+    async getIdempotencyKeyRecord(evaluationId, idempotencyKey) {
+      const bundle = evaluations.get(evaluationId);
+      if (!bundle) return null;
+      const map = bundle.idempotencyKeys || (bundle.idempotencyKeys = new Map());
+      const rec = map.get(idempotencyKey);
+      return rec ? structuredClone(rec) : null;
+    },
+
+    async enqueueEvaluationActionTx({
+      evaluationId,
+      actionRecord,
+      idempotencyRecord,
+      decision,
+      verification,
+      auditEvent,
+      outboxEvent,
+    }) {
+      assertHealthy();
+      const bundle = evaluations.get(evaluationId);
+      if (!bundle) throw new Error(`Evaluation ${evaluationId} not found`);
+      const map = bundle.idempotencyKeys || (bundle.idempotencyKeys = new Map());
+      if (map.has(idempotencyRecord.idempotency_key)) {
+        const err = new Error("Duplicate idempotency_key");
+        err.code = "23505";
+        throw err;
+      }
+      const nextAct = structuredClone(actionRecord);
+      map.set(idempotencyRecord.idempotency_key, {
+        evaluationId,
+        idempotencyKey: idempotencyRecord.idempotency_key,
+        step: idempotencyRecord.step,
+        actionId: nextAct.id,
+        responseJson: structuredClone(idempotencyRecord.response_json || nextAct),
+        actionRecord: nextAct,
+      });
+      const nextDecision = structuredClone(decision);
+      nextDecision.executedActions = [...(nextDecision.executedActions || []), nextAct];
+      bundle.evaluation.decision = nextDecision;
+      if (verification) bundle.evaluation.verification = structuredClone(verification);
+      bundle.evaluation.updated_at = nextAct.executed_at || new Date().toISOString();
+
+      if (auditEvent) {
+        await this.appendEvaluationAuditEvent({
+          evaluationId,
+          entityId: auditEvent.entity_id || evaluationId,
+          eventType: auditEvent.event_type,
+          actor: auditEvent.actor,
+          occurredAt: auditEvent.occurred_at,
+          payload: auditEvent.payload || {},
+        });
+      }
+      if (outboxEvent) {
+        evalOutbox.push({
+          id: evalOutboxSeq++,
+          evaluationId,
+          topic: outboxEvent.topic,
+          payload: structuredClone(outboxEvent.payload || {}),
+          status: "pending",
+          attempts: 0,
+          availableAt: outboxEvent.available_at || nextAct.executed_at,
+          createdAt: outboxEvent.created_at || nextAct.executed_at,
+          claimedAt: null,
+          processedAt: null,
+          lastError: null,
+        });
+      }
+    },
+
+    async finalizeExecutedActionTx({
+      evaluationId,
+      actionId,
+      idempotencyKey,
+      status,
+      sagaLog = [],
+      outcome = null,
+      message = "",
+      completedAt,
+      decision,
+      verification,
+      auditEvent,
+    }) {
+      assertHealthy();
+      const bundle = evaluations.get(evaluationId);
+      if (!bundle) return;
+      const nextDecision = structuredClone(decision || bundle.evaluation.decision);
+      if (nextDecision && Array.isArray(nextDecision.executedActions)) {
+        nextDecision.executedActions = nextDecision.executedActions.map((a) =>
+          a.id === actionId || a.idempotency_key === idempotencyKey
+            ? { ...a, status, saga_log: structuredClone(sagaLog), outcome: structuredClone(outcome), message, completed_at: completedAt }
+            : a
+        );
+      }
+      bundle.evaluation.decision = nextDecision;
+      if (verification) bundle.evaluation.verification = structuredClone(verification);
+      bundle.evaluation.updated_at = completedAt || new Date().toISOString();
+
+      const map = bundle.idempotencyKeys || (bundle.idempotencyKeys = new Map());
+      if (map.has(idempotencyKey)) {
+        const rec = map.get(idempotencyKey);
+        rec.actionRecord = {
+          ...rec.actionRecord,
+          status,
+          saga_log: structuredClone(sagaLog),
+          outcome: structuredClone(outcome),
+          message,
+        };
+        rec.responseJson = structuredClone(rec.actionRecord);
+      }
+      if (auditEvent) {
+        await this.appendEvaluationAuditEvent({
+          evaluationId,
+          entityId: auditEvent.entity_id || evaluationId,
+          eventType: auditEvent.event_type,
+          actor: auditEvent.actor,
+          occurredAt: auditEvent.occurred_at,
+          payload: auditEvent.payload || {},
+        });
+      }
+    },
+
     async saveVerificationTx({ evaluationId, verification, auditEvent, beforeAuditHook = null }) {
       assertHealthy();
       const bundle = evaluations.get(evaluationId);
@@ -509,6 +629,126 @@ export function createMemoryStore() {
       const bundle = evaluations.get(evaluationId);
       if (!bundle) return;
       bundle.trajectorySteps = structuredClone(steps);
+    },
+
+    async getIdempotencyKeyRecord(evaluationId, idempotencyKey) {
+      const bundle = evaluations.get(evaluationId);
+      if (!bundle) return null;
+      const map = bundle.idempotencyKeys || (bundle.idempotencyKeys = new Map());
+      const rec = map.get(idempotencyKey);
+      return rec ? structuredClone(rec) : null;
+    },
+
+    async enqueueEvaluationActionTx({
+      evaluationId,
+      actionRecord,
+      idempotencyRecord,
+      decision,
+      verification,
+      auditEvent,
+      outboxEvent,
+    }) {
+      assertHealthy();
+      const bundle = evaluations.get(evaluationId);
+      if (!bundle) throw new Error(`Evaluation ${evaluationId} not found`);
+      const map = bundle.idempotencyKeys || (bundle.idempotencyKeys = new Map());
+      if (map.has(idempotencyRecord.idempotency_key)) {
+        const err = new Error("Duplicate idempotency_key");
+        err.code = "23505";
+        throw err;
+      }
+      const nextAct = structuredClone(actionRecord);
+      map.set(idempotencyRecord.idempotency_key, {
+        evaluationId,
+        idempotencyKey: idempotencyRecord.idempotency_key,
+        step: idempotencyRecord.step,
+        actionId: nextAct.id,
+        responseJson: structuredClone(idempotencyRecord.response_json || nextAct),
+        actionRecord: nextAct,
+      });
+      const nextDecision = structuredClone(decision);
+      nextDecision.executedActions = [...(nextDecision.executedActions || []), nextAct];
+      bundle.evaluation.decision = nextDecision;
+      if (verification) bundle.evaluation.verification = structuredClone(verification);
+      bundle.evaluation.updated_at = nextAct.executed_at || new Date().toISOString();
+
+      if (auditEvent) {
+        await this.appendEvaluationAuditEvent({
+          evaluationId,
+          entityId: auditEvent.entity_id || evaluationId,
+          eventType: auditEvent.event_type,
+          actor: auditEvent.actor,
+          occurredAt: auditEvent.occurred_at,
+          payload: auditEvent.payload || {},
+        });
+      }
+      if (outboxEvent) {
+        evalOutbox.push({
+          id: evalOutboxSeq++,
+          evaluationId,
+          topic: outboxEvent.topic,
+          payload: structuredClone(outboxEvent.payload || {}),
+          status: "pending",
+          attempts: 0,
+          availableAt: outboxEvent.available_at || nextAct.executed_at,
+          createdAt: outboxEvent.created_at || nextAct.executed_at,
+          claimedAt: null,
+          processedAt: null,
+          lastError: null,
+        });
+      }
+    },
+
+    async finalizeExecutedActionTx({
+      evaluationId,
+      actionId,
+      idempotencyKey,
+      status,
+      sagaLog = [],
+      outcome = null,
+      message = "",
+      completedAt,
+      decision,
+      verification,
+      auditEvent,
+    }) {
+      assertHealthy();
+      const bundle = evaluations.get(evaluationId);
+      if (!bundle) return;
+      const nextDecision = structuredClone(decision || bundle.evaluation.decision);
+      if (nextDecision && Array.isArray(nextDecision.executedActions)) {
+        nextDecision.executedActions = nextDecision.executedActions.map((a) =>
+          a.id === actionId || a.idempotency_key === idempotencyKey
+            ? { ...a, status, saga_log: structuredClone(sagaLog), outcome: structuredClone(outcome), message, completed_at: completedAt }
+            : a
+        );
+      }
+      bundle.evaluation.decision = nextDecision;
+      if (verification) bundle.evaluation.verification = structuredClone(verification);
+      bundle.evaluation.updated_at = completedAt || new Date().toISOString();
+
+      const map = bundle.idempotencyKeys || (bundle.idempotencyKeys = new Map());
+      if (map.has(idempotencyKey)) {
+        const rec = map.get(idempotencyKey);
+        rec.actionRecord = {
+          ...rec.actionRecord,
+          status,
+          saga_log: structuredClone(sagaLog),
+          outcome: structuredClone(outcome),
+          message,
+        };
+        rec.responseJson = structuredClone(rec.actionRecord);
+      }
+      if (auditEvent) {
+        await this.appendEvaluationAuditEvent({
+          evaluationId,
+          entityId: auditEvent.entity_id || evaluationId,
+          eventType: auditEvent.event_type,
+          actor: auditEvent.actor,
+          occurredAt: auditEvent.occurred_at,
+          payload: auditEvent.payload || {},
+        });
+      }
     },
 
     async getEvaluationProgressBundle(evaluationId) {

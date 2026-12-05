@@ -847,6 +847,249 @@ export function createPgEvaluationRepository({ pool, withTx }) {
       });
     },
 
+    async getIdempotencyKeyRecord(evaluationId, idempotencyKey) {
+      const { rows } = await pool.query(
+        `SELECT ik.evaluation_id, ik.idempotency_key, ik.step, ik.action_id, ik.response_json, ik.created_at,
+                ea.action, ea.target, ea.status, ea.saga_log, ea.outcome, ea.message, ea.actor, ea.executed_at, ea.completed_at
+         FROM idempotency_keys ik
+         LEFT JOIN executed_actions ea ON ea.id = ik.action_id
+         WHERE ik.evaluation_id = $1 AND ik.idempotency_key = $2`,
+        [evaluationId, idempotencyKey]
+      );
+      if (rows.length === 0) return null;
+      const r = rows[0];
+      return {
+        evaluationId: r.evaluation_id,
+        idempotencyKey: r.idempotency_key,
+        step: Number(r.step),
+        actionId: r.action_id,
+        responseJson: r.response_json,
+        actionRecord: {
+          id: r.action_id,
+          step: Number(r.step),
+          action: r.action || r.response_json?.action || "open_revert_pr",
+          target: r.target || r.response_json?.target || "unknown",
+          idempotency_key: r.idempotency_key,
+          executed_at: new Date(r.executed_at || r.created_at).toISOString(),
+          status: r.status || "queued",
+          saga_log: r.saga_log || [],
+          outcome: r.outcome || null,
+          message: r.message || "",
+        },
+      };
+    },
+
+    async enqueueEvaluationActionTx({
+      evaluationId,
+      decisionId,
+      actionRecord,
+      idempotencyRecord,
+      decision,
+      verification,
+      auditEvent,
+      outboxEvent,
+    }) {
+      return withTx(async (client) => {
+        const nowTs = actionRecord.executed_at || new Date().toISOString();
+        await client.query(
+          `INSERT INTO executed_actions (
+             id, evaluation_id, decision_id, step, action, target, idempotency_key,
+             status, saga_log, outcome, message, actor, executed_at, completed_at
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10::jsonb, $11, $12, $13, $14)`,
+          [
+            actionRecord.id,
+            evaluationId,
+            decisionId,
+            Number(actionRecord.step),
+            actionRecord.action,
+            actionRecord.target,
+            actionRecord.idempotency_key,
+            actionRecord.status || "queued",
+            JSON.stringify(actionRecord.saga_log || []),
+            JSON.stringify(actionRecord.outcome ?? null),
+            actionRecord.message || "",
+            actionRecord.actor || "SRE",
+            nowTs,
+            actionRecord.completed_at ?? null,
+          ]
+        );
+
+        await client.query(
+          `INSERT INTO idempotency_keys (evaluation_id, idempotency_key, step, action_id, response_json, created_at)
+           VALUES ($1, $2, $3, $4, $5::jsonb, $6)`,
+          [
+            evaluationId,
+            idempotencyRecord.idempotency_key,
+            Number(idempotencyRecord.step),
+            actionRecord.id,
+            JSON.stringify(idempotencyRecord.response_json || actionRecord),
+            nowTs,
+          ]
+        );
+
+        await client.query(
+          `UPDATE decisions SET ladder = $1::jsonb, updated_at = $2 WHERE evaluation_id = $3`,
+          [JSON.stringify(decision.ladder || []), nowTs, evaluationId]
+        );
+
+        if (verification) {
+          await client.query(
+            `UPDATE verifications
+             SET domain_state = $1, state = $2, summary = $3, cause_removed_at = $4, symptom_resolved_at = $5,
+                 can_close_incident = $6, updated_at = $7
+             WHERE evaluation_id = $8`,
+            [
+              verification.domain_state,
+              verification.state,
+              verification.summary,
+              verification.cause_removed_at ?? null,
+              verification.symptom_resolved_at ?? null,
+              Boolean(verification.can_close_incident),
+              nowTs,
+              evaluationId,
+            ]
+          );
+        }
+
+        await client.query(
+          `UPDATE evaluations
+           SET decision_json = $1::jsonb,
+               verification_json = COALESCE($2::jsonb, verification_json),
+               updated_at = $3
+           WHERE id = $4`,
+          [JSON.stringify(decision), verification ? JSON.stringify(verification) : null, nowTs, evaluationId]
+        );
+
+        if (auditEvent) {
+          await client.query(
+            `INSERT INTO audit_events (evaluation_id, entity_id, event_type, actor, occurred_at, payload)
+             VALUES ($1, $2, $3, $4, $5, $6::jsonb)`,
+            [
+              evaluationId,
+              auditEvent.entity_id || evaluationId,
+              auditEvent.event_type,
+              auditEvent.actor,
+              auditEvent.occurred_at || nowTs,
+              JSON.stringify(auditEvent.payload || {}),
+            ]
+          );
+        }
+
+        if (outboxEvent) {
+          await client.query(
+            `INSERT INTO outbox_events (evaluation_id, topic, payload, status, attempts, available_at, created_at)
+             VALUES ($1, $2, $3::jsonb, 'pending', 0, $4, $5)`,
+            [
+              evaluationId,
+              outboxEvent.topic,
+              JSON.stringify(outboxEvent.payload || {}),
+              outboxEvent.available_at || nowTs,
+              outboxEvent.created_at || nowTs,
+            ]
+          );
+        }
+      });
+    },
+
+    async finalizeExecutedActionTx({
+      evaluationId,
+      actionId,
+      idempotencyKey,
+      status,
+      sagaLog = [],
+      outcome = null,
+      message = "",
+      completedAt,
+      decision,
+      verification,
+      auditEvent,
+    }) {
+      return withTx(async (client) => {
+        const ts = completedAt || new Date().toISOString();
+        await client.query(
+          `UPDATE executed_actions
+           SET status = $1, saga_log = $2::jsonb, outcome = $3::jsonb, message = $4, completed_at = $5
+           WHERE id = $6 AND evaluation_id = $7`,
+          [status, JSON.stringify(sagaLog), JSON.stringify(outcome), message, ts, actionId, evaluationId]
+        );
+
+        const updatedActionRes = await client.query(`SELECT * FROM executed_actions WHERE id = $1`, [actionId]);
+        const row = updatedActionRes.rows[0];
+        const responseSnap = row
+          ? {
+              step: Number(row.step),
+              action: row.action,
+              target: row.target,
+              idempotency_key: row.idempotency_key,
+              executed_at: new Date(row.executed_at).toISOString(),
+              status: row.status,
+              message: row.message,
+            }
+          : {};
+
+        await client.query(
+          `UPDATE idempotency_keys SET response_json = $1::jsonb
+           WHERE evaluation_id = $2 AND idempotency_key = $3`,
+          [JSON.stringify(responseSnap), evaluationId, idempotencyKey]
+        );
+
+        if (decision) {
+          await client.query(
+            `UPDATE decisions SET ladder = $1::jsonb, updated_at = $2 WHERE evaluation_id = $3`,
+            [JSON.stringify(decision.ladder || []), ts, evaluationId]
+          );
+        }
+
+        if (verification) {
+          await client.query(
+            `UPDATE verifications
+             SET domain_state = $1, state = $2, summary = $3, cause_removed_at = $4, symptom_resolved_at = $5,
+                 can_close_incident = $6, updated_at = $7
+             WHERE evaluation_id = $8`,
+            [
+              verification.domain_state,
+              verification.state,
+              verification.summary,
+              verification.cause_removed_at ?? null,
+              verification.symptom_resolved_at ?? null,
+              Boolean(verification.can_close_incident),
+              ts,
+              evaluationId,
+            ]
+          );
+        }
+
+        await client.query(
+          `UPDATE evaluations
+           SET decision_json = COALESCE($1::jsonb, decision_json),
+               verification_json = COALESCE($2::jsonb, verification_json),
+               updated_at = $3
+           WHERE id = $4`,
+          [
+            decision ? JSON.stringify(decision) : null,
+            verification ? JSON.stringify(verification) : null,
+            ts,
+            evaluationId,
+          ]
+        );
+
+        if (auditEvent) {
+          await client.query(
+            `INSERT INTO audit_events (evaluation_id, entity_id, event_type, actor, occurred_at, payload)
+             VALUES ($1, $2, $3, $4, $5, $6::jsonb)`,
+            [
+              evaluationId,
+              auditEvent.entity_id || evaluationId,
+              auditEvent.event_type,
+              auditEvent.actor,
+              auditEvent.occurred_at || ts,
+              JSON.stringify(auditEvent.payload || {}),
+            ]
+          );
+        }
+      });
+    },
+
     async saveEvaluationTrajectorySteps(evaluationId, steps = []) {
       return withTx(async (client) => {
         await client.query(`DELETE FROM trajectory_steps WHERE evaluation_id = $1`, [evaluationId]);
@@ -908,6 +1151,7 @@ export function createPgEvaluationRepository({ pool, withTx }) {
         appRes,
         verRes,
         trajRes,
+        actRes,
       ] = await Promise.all([
         pool.query(`SELECT * FROM submitted_files WHERE evaluation_id = $1 ORDER BY created_at ASC, id ASC`, [evaluationId]),
         pool.query(`SELECT * FROM evaluation_stages WHERE evaluation_id = $1 ORDER BY stage_index ASC`, [evaluationId]),
@@ -921,6 +1165,7 @@ export function createPgEvaluationRepository({ pool, withTx }) {
         pool.query(`SELECT * FROM approvals WHERE evaluation_id = $1 ORDER BY decided_at DESC, id DESC LIMIT 1`, [evaluationId]).catch(() => ({ rows: [] })),
         pool.query(`SELECT * FROM verifications WHERE evaluation_id = $1 LIMIT 1`, [evaluationId]).catch(() => ({ rows: [] })),
         pool.query(`SELECT * FROM trajectory_steps WHERE evaluation_id = $1 ORDER BY step ASC, id ASC`, [evaluationId]).catch(() => ({ rows: [] })),
+        pool.query(`SELECT * FROM executed_actions WHERE evaluation_id = $1 ORDER BY executed_at ASC, id ASC`, [evaluationId]).catch(() => ({ rows: [] })),
       ]);
 
       const decRow = decRes.rows[0];
@@ -956,7 +1201,21 @@ export function createPgEvaluationRepository({ pool, withTx }) {
                   decided_at: null,
                   rationale: null,
                 }),
-            executedActions: evaluation.decision?.executedActions || [],
+            executedActions:
+              actRes.rows.length > 0
+                ? actRes.rows.map((r) => ({
+                    id: r.id,
+                    step: Number(r.step),
+                    action: r.action,
+                    target: r.target,
+                    idempotency_key: r.idempotency_key,
+                    executed_at: new Date(r.executed_at).toISOString(),
+                    status: r.status,
+                    saga_log: r.saga_log || [],
+                    outcome: r.outcome || null,
+                    message: r.message || "",
+                  }))
+                : (evaluation.decision?.executedActions || []),
           }
         : evaluation.decision;
 

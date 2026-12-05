@@ -363,7 +363,11 @@ export function createEvaluationService({
       return serializeEvaluationRun(refreshed);
     },
 
-    async executeAction(id, { step = 1, idempotencyKey } = {}, actor = "SRE") {
+    async executeAction(
+      id,
+      { step = 1, idempotencyKey, dryRun = false, simulateStepFailure = false } = {},
+      actor = "SRE"
+    ) {
       await assertStoreReachable();
       if (!AUTHORIZING_ROLES.includes(actor)) {
         throw createApiError(
@@ -374,7 +378,35 @@ export function createEvaluationService({
       }
 
       const bundle = await loadBundleOrThrow(id);
-      // Kill switch Boundary 3: refuse immediately before executing any action/tool
+      const occurredAt = nowUtcIso(clock);
+
+      // 1. Check durable idempotency store first so legitimate retries replay cleanly
+      const existingIdem =
+        typeof store.getIdempotencyKeyRecord === "function"
+          ? await store.getIdempotencyKeyRecord(id, idempotencyKey)
+          : null;
+      if (existingIdem) {
+        await store.appendEvaluationAuditEvent({
+          evaluationId: id,
+          entityId: id,
+          eventType: "action_replayed",
+          actor,
+          occurredAt,
+          payload: { idempotencyKey, step },
+        });
+        const replayedBundle = await loadBundleOrThrow(id);
+        const storedAct =
+          (replayedBundle.decision?.executedActions || []).find(
+            (a) => a.idempotency_key === idempotencyKey
+          ) || existingIdem.actionRecord;
+        return serializeExecuteActionResponse({
+          bundle: replayedBundle,
+          replayed: true,
+          action: storedAct,
+        });
+      }
+
+      // 2. Kill switch Boundary 3: refuse immediately before executing any action/tool
       if (await isKillSwitchActive()) {
         throw createApiError(
           409,
@@ -385,27 +417,6 @@ export function createEvaluationService({
       const dec = bundle.decision;
       if (!dec) {
         throw createApiError(409, "NO_DECISION", "Evaluation has no remediation decision.");
-      }
-
-      const occurredAt = nowUtcIso(clock);
-      const existingAction = (dec.executedActions || []).find(
-        (a) => a.idempotency_key === idempotencyKey || a.idempotencyKey === idempotencyKey
-      );
-      if (existingAction) {
-        await store.appendEvaluationAuditEvent({
-          evaluationId: id,
-          entityId: id,
-          eventType: "action_replayed",
-          actor,
-          occurredAt,
-          payload: { idempotencyKey, step },
-        });
-        const replayedBundle = await loadBundleOrThrow(id);
-        return serializeExecuteActionResponse({
-          bundle: replayedBundle,
-          replayed: true,
-          action: existingAction,
-        });
       }
 
       const blocked = (bundle.safetyChecks || []).filter((c) => c.status === "blocked");
@@ -434,56 +445,104 @@ export function createEvaluationService({
         throw createApiError(404, "NOT_FOUND", `Recovery step ${step} not found.`);
       }
 
+      const actionId = `${id}-ACT-${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
       const actionRecord = {
+        id: actionId,
         step: ladderStep.step,
         action: ladderStep.action,
         target: ladderStep.target,
         idempotency_key: idempotencyKey,
         executed_at: occurredAt,
-        status: "succeeded",
-        message: `Executed ${ladderStep.action} on ${ladderStep.target}.`,
+        status: "queued",
+        saga_log: [],
+        outcome: null,
+        message: `Queued ${ladderStep.action} on ${ladderStep.target} for Saga execution.`,
+        actor,
       };
 
       const updatedDecision = {
         ...dec,
-        executedActions: [...(dec.executedActions || []), actionRecord],
         ladder: (dec.ladder || []).map((s) =>
-          s.step === ladderStep.step ? { ...s, status: "executed" } : s
+          s.step === ladderStep.step ? { ...s, status: "approved" } : s
         ),
       };
 
-      const updatedVerification = {
-        ...(bundle.verification || {}),
-        domain_state: "EXECUTED",
-        state: "executed",
-        cause_removed_at: bundle.verification?.cause_removed_at || occurredAt,
-        symptom_resolved_at: null,
-        summary: `Action executed by ${actor}; fresh telemetry across hold window required before recovery_verified.`,
-        can_close_incident: false,
-      };
+      try {
+        await store.enqueueEvaluationActionTx({
+          evaluationId: id,
+          decisionId: dec.id,
+          actionRecord,
+          idempotencyRecord: {
+            idempotency_key: idempotencyKey,
+            step: ladderStep.step,
+            response_json: actionRecord,
+          },
+          decision: updatedDecision,
+          verification: bundle.verification,
+          auditEvent: {
+            entity_id: id,
+            event_type: "action_queued",
+            actor,
+            occurred_at: occurredAt,
+            payload: { actionId, step: ladderStep.step, idempotencyKey, dryRun: Boolean(dryRun) },
+          },
+          outboxEvent: {
+            topic: "evaluation.execute_action",
+            payload: {
+              evaluationId: id,
+              actionId,
+              step: ladderStep.step,
+              action: ladderStep.action,
+              target: ladderStep.target,
+              idempotencyKey,
+              actor,
+              dryRun: Boolean(dryRun),
+              simulateStepFailure: Boolean(simulateStepFailure),
+            },
+            available_at: occurredAt,
+            created_at: occurredAt,
+          },
+        });
+      } catch (err) {
+        // Concurrent duplicate submission caught cleanly by UNIQUE(evaluation_id, idempotency_key)
+        if (err?.code === "23505") {
+          const existing = await store.getIdempotencyKeyRecord(id, idempotencyKey);
+          await store.appendEvaluationAuditEvent({
+            evaluationId: id,
+            entityId: id,
+            eventType: "action_replayed",
+            actor,
+            occurredAt: nowUtcIso(clock),
+            payload: { idempotencyKey, step, concurrentRace: true },
+          });
+          const replayedBundle = await loadBundleOrThrow(id);
+          const storedAct =
+            (replayedBundle.decision?.executedActions || []).find(
+              (a) => a.idempotency_key === idempotencyKey
+            ) || existing?.actionRecord;
+          return serializeExecuteActionResponse({
+            bundle: replayedBundle,
+            replayed: true,
+            action: storedAct,
+          });
+        }
+        throw err;
+      }
 
-      await store.updateEvaluation(id, {
-        decision: updatedDecision,
-        verification: updatedVerification,
-        updated_at: occurredAt,
-      });
-      await store.saveVerificationTx({
-        evaluationId: id,
-        verification: updatedVerification,
-        auditEvent: {
-          entity_id: id,
-          event_type: "action_executed",
-          actor,
-          occurred_at: occurredAt,
-          payload: { step: ladderStep.step, idempotencyKey },
-        },
-      });
+      if (dispatchMode === "inline" && typeof processOutboxTick === "function") {
+        await processOutboxTick();
+      }
 
       const refreshed = await loadBundleOrThrow(id);
+      const finalAction =
+        (refreshed.decision?.executedActions || []).find(
+          (a) => a.id === actionId || a.idempotency_key === idempotencyKey
+        ) || actionRecord;
+
       return serializeExecuteActionResponse({
         bundle: refreshed,
         replayed: false,
-        action: actionRecord,
+        action: finalAction,
       });
     },
 

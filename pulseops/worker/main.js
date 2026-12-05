@@ -1,6 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { EVENT_TYPES } from "../core/events.js";
 import { runOutboxWorkerTick } from "./outboxWorker.js";
+import { runExecutionWorkerTick } from "./executionWorker.js";
 
 /**
  * Transactional Outbox Dispatcher & Dead-Man's Switch Worker.
@@ -33,10 +34,15 @@ export async function runWorkerTick(container, options = {}) {
     return { processed: false, reason: "store_unreachable" };
   }
 
-  // First process pending Sprint 2 evaluation outbox jobs
+  // First process pending Sprint 2 evaluation outbox jobs and action execution Saga jobs
   const evalResult = await runOutboxWorkerTick(container, options);
   if (evalResult.processed || evalResult.interruptedAfterStage) {
     return evalResult;
+  }
+
+  const execResult = await runExecutionWorkerTick(container, options);
+  if (execResult.processed || execResult.error) {
+    return execResult;
   }
 
   // Claim next pending legacy incident outbox entry atomically (SKIP LOCKED in Postgres)
