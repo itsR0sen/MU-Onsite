@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { EVENT_TYPES } from "../core/events.js";
-import { runOutboxWorkerTick } from "./outboxWorker.js";
+import { runOutboxWorkerTick, runVerificationWorkerTick } from "./outboxWorker.js";
 import { runExecutionWorkerTick } from "./executionWorker.js";
 
 /**
@@ -43,6 +43,11 @@ export async function runWorkerTick(container, options = {}) {
   const execResult = await runExecutionWorkerTick(container, options);
   if (execResult.processed || execResult.error) {
     return execResult;
+  }
+
+  const verifyResult = await runVerificationWorkerTick(container, options);
+  if (verifyResult.processed || verifyResult.error) {
+    return verifyResult;
   }
 
   // Claim next pending legacy incident outbox entry atomically (SKIP LOCKED in Postgres)

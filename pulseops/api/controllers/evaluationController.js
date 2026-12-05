@@ -91,5 +91,19 @@ export function createEvaluationController({ evaluationService }) {
       );
       res.status(200).json(updated);
     },
+
+    async getPir(req, res) {
+      const pir = await evaluationService.getPir(req.params.id);
+      res.status(200).json(pir);
+    },
+
+    async recordCorrection(req, res) {
+      const updated = await evaluationService.recordCorrection(
+        req.params.id,
+        req.body || {},
+        req.actorRole
+      );
+      res.status(200).json(updated);
+    },
   };
 }

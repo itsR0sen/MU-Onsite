@@ -133,3 +133,70 @@ export function generatePirMarkdown({ incident, events = [], actions = [], corre
   return lines.join("\n");
 }
 
+/**
+ * Generate a Markdown Post-Incident Review (PIR) for an EvaluationRun from
+ * normalized evidence, hypotheses, executed actions, verification state, and audit events.
+ */
+export function generateEvaluationPirMarkdown({
+  evaluation,
+  findings = [],
+  hypotheses = [],
+  decision = null,
+  verification = null,
+  auditEvents = [],
+  learningRecords = [],
+}) {
+  if (!evaluation) return "";
+  const topHyp = hypotheses.find((h) => h.status === "attributed") || hypotheses[0];
+  const rootCauseLine = topHyp?.object_name
+    ? `${topHyp.object_kind || "Config"}/${topHyp.object_name} · \`${topHyp.field || "field"}\` (${topHyp.previous_value ?? "?"} -> ${topHyp.current_value ?? "?"})`
+    : topHyp?.title || "Inconclusive / Manual Review Required";
+
+  const sli = evaluation.sli_summary;
+  const sliLine = sli
+    ? `${(Number(sli.userVisibleSli ?? 1) * 100).toFixed(2)}% (5m burn ${Number(sli.burn5m ?? 0).toFixed(1)}x)`
+    : "Not measured (no request/counter series)";
+
+  const actions = decision?.executedActions || [];
+  const corrections = learningRecords.filter((r) => r.record_type === "correction");
+
+  const lines = [
+    `# Post-Incident Review — ${evaluation.id} (${evaluation.title})`,
+    "",
+    `- **Profile:** ${evaluation.profile_key || "live"} (${evaluation.errata_policy_used || "apply_errata"})`,
+    `- **Severity:** ${evaluation.severity}`,
+    `- **Lifecycle Status:** ${evaluation.status}`,
+    `- **Authority State:** ${verification?.domain_state || "PROPOSED"}`,
+    `- **User-Visible SLI:** ${sliLine}`,
+    `- **Root Cause:** ${rootCauseLine}`,
+    `- **Cause Removed At (UTC):** ${verification?.cause_removed_at || "Not yet removed"}`,
+    `- **Symptom Resolved At (UTC):** ${verification?.symptom_resolved_at || "Not yet verified"}`,
+    `- **Closed By:** ${verification?.closed_by || "Open"} (${verification?.closed_at || "pending"})`,
+    "",
+    "## Findings",
+    ...(findings.length > 0
+      ? findings.map((f) => `- **${f.id}** [${f.severity}] ${f.title}: ${f.summary}`)
+      : ["- No findings recorded."]),
+    "",
+    "## Executed Actions",
+    ...(actions.length > 0
+      ? actions.map(
+          (a) =>
+            `- Step ${a.step} \`${a.action}\` on \`${a.target}\` (key=\`${a.idempotency_key || a.idempotencyKey}\`) -> ${a.status}: ${a.message}`
+        )
+      : ["- No mutating actions executed."]),
+    "",
+    "## Operator Corrections & Learning Records",
+    ...(corrections.length > 0
+      ? corrections.map((c) => `- **${c.field || "general"}** by \`${c.actor}\`: ${c.rationale}`)
+      : ["- None recorded."]),
+    "",
+    "## Audit Timeline (UTC ISO-8601)",
+    ...auditEvents.map(
+      (e) => `- \`${e.occurred_at || e.occurredAt}\` **${e.event_type || e.eventType}** by \`${e.actor}\``
+    ),
+  ];
+
+  return lines.join("\n");
+}
+

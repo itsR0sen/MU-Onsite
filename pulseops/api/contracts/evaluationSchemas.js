@@ -725,6 +725,20 @@ export const SCHEMAS = {
     },
   },
 
+  CorrectionRequest: {
+    type: "object",
+    additionalProperties: true,
+    required: ["rationale"],
+    properties: {
+      role: { type: "string" },
+      field: { type: "string", maxLength: 200 },
+      objectName: { type: ["string", "null"], maxLength: 200 },
+      oldValue: {},
+      newValue: {},
+      rationale: { type: "string", minLength: 1, maxLength: 2000 },
+    },
+  },
+
   KillSwitchRequest: {
     type: "object",
     additionalProperties: true,

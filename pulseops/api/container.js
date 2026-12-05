@@ -133,10 +133,61 @@ export function createContainer(overrides = {}) {
         }
       : null;
 
+  const verificationTelemetry =
+    overrides.verificationTelemetry ||
+    {
+      name: telemetryMode === "live" ? "live-verification-telemetry" : "fixture-verification-telemetry",
+      async sampleRecovery(evaluationId, options = {}) {
+        if (options.sampleOverride) {
+          return options.sampleOverride;
+        }
+        if (!options.forceFreshSample && telemetryMode !== "live") {
+          return { hasFreshSample: false };
+        }
+        const fetched = await telemetryCache.getOrFetch(
+          {
+            queryIdentity: `verify:${evaluationId}`,
+            source: "verification-telemetry",
+            bypassCache: options.bypassCache !== false,
+          },
+          async () => {
+            if (liveTelemetry?.metrics) {
+              const res = await liveTelemetry.metrics.queryRange({
+                query: "up",
+                bypassCache: true,
+              });
+              const series = res?.series || [];
+              const lastVal = series[0]?.values?.at(-1);
+              const healthy = !options.simulateRegression && !res?.degraded && (lastVal === undefined || Number(lastVal) >= 1);
+              return {
+                healthy,
+                detail: res?.joinGaps?.[0] || "",
+              };
+            }
+            return {
+              healthy: !options.simulateRegression,
+              detail: options.simulateRegression
+                ? "Simulated error-rate regression during continuous hold window."
+                : "Edge SLI within SLO objective (fresh cache-bypassed telemetry probe).",
+            };
+          }
+        );
+        return {
+          hasFreshSample: true,
+          healthy: Boolean(fetched.data?.healthy),
+          observedAt: options.observedAt || clock.nowUtc(),
+          fromCache: Boolean(fetched.metadata?.fromCache),
+          detail: fetched.data?.detail || "",
+          metadata: fetched.metadata,
+        };
+      },
+    };
+
   const container = {
     store,
     evidenceStorage,
     telemetryCache,
+    verificationTelemetry,
     reasoning,
     remediation,
     notification,

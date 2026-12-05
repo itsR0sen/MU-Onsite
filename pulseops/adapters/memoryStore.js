@@ -751,6 +751,44 @@ export function createMemoryStore() {
       }
     },
 
+    async enqueueVerificationHoldJob({ evaluationId, payload = {}, availableAt, createdAt }) {
+      assertHealthy();
+      const ts = createdAt || new Date().toISOString();
+      const job = {
+        id: evalOutboxSeq++,
+        evaluationId,
+        topic: "evaluation.verify_hold",
+        payload: structuredClone({ evaluationId, ...payload }),
+        status: "pending",
+        attempts: 0,
+        availableAt: availableAt || ts,
+        createdAt: ts,
+        claimedAt: null,
+        processedAt: null,
+        lastError: null,
+      };
+      evalOutbox.push(job);
+      return structuredClone(job);
+    },
+
+    async saveLearningRecordTx({ record, auditEvent = null }) {
+      assertHealthy();
+      const bundle = evaluations.get(record.evaluation_id);
+      if (!bundle) throw new Error(`Evaluation ${record.evaluation_id} not found`);
+      const list = bundle.learningRecords || (bundle.learningRecords = []);
+      list.unshift(structuredClone(record));
+      if (auditEvent) {
+        await this.appendEvaluationAuditEvent({
+          evaluationId: record.evaluation_id,
+          entityId: auditEvent.entity_id || record.evaluation_id,
+          eventType: auditEvent.event_type,
+          actor: auditEvent.actor,
+          occurredAt: auditEvent.occurred_at,
+          payload: auditEvent.payload || {},
+        });
+      }
+    },
+
     async getEvaluationProgressBundle(evaluationId) {
       const bundle = evaluations.get(evaluationId);
       if (!bundle) return null;
@@ -777,6 +815,18 @@ export function createMemoryStore() {
         verification: structuredClone(bundle.evaluation.verification ?? null),
         auditEvents: structuredClone(bundle.auditEvents),
         trajectorySteps: structuredClone(bundle.trajectorySteps || []),
+        learningRecords: structuredClone(bundle.learningRecords || []),
+        pir: (() => {
+          const pirRec = (bundle.learningRecords || []).find((r) => r.record_type === "pir");
+          return pirRec
+            ? {
+                incidentId: bundle.evaluation.id,
+                recordId: pirRec.id,
+                generatedAt: pirRec.created_at,
+                markdown: pirRec.pir_markdown,
+              }
+            : null;
+        })(),
       };
     },
 

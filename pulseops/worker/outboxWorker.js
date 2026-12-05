@@ -3,6 +3,7 @@ import { nowUtcIso } from "../api/serializers/timestamps.js";
 import { decodeUploadedArtifacts } from "../adapters/evidenceParser.js";
 import { runDeterministicEvaluationPipeline } from "../core/evaluationPipeline.js";
 import { evaluateEvaluationSafetyChain } from "../core/safetyChain.js";
+import { evaluateVerificationHold } from "../core/verificationHold.js";
 import { runBoundedAgent } from "../agent/loop.js";
 
 /**
@@ -397,6 +398,103 @@ export async function runOutboxWorkerTick(container, options = {}) {
       status: "halted",
       updated_at: nowUtcIso(clock),
     }).catch(() => {});
+    return { processed: false, error: err?.message || String(err) };
+  }
+}
+
+/**
+ * Claim and run one pending `evaluation.verify_hold` job using `FOR UPDATE SKIP LOCKED`.
+ * Samples telemetry strictly with `{ bypassCache: true }` so durable hold verification
+ * resumes cleanly across worker/server restarts.
+ */
+export async function runVerificationWorkerTick(container, options = {}) {
+  const { store, verificationTelemetry, clock, sloConfig } = container;
+  if (typeof store.claimNextEvaluationJob !== "function") {
+    return { processed: false, reason: "unsupported_store" };
+  }
+
+  const now = nowUtcIso(clock);
+  const job = await store.claimNextEvaluationJob({
+    topics: ["evaluation.verify_hold"],
+    nowUtc: now,
+  });
+  if (!job) {
+    return { processed: false };
+  }
+
+  const evalId = job.evaluationId || job.payload?.evaluationId;
+  try {
+    const bundle = await store.getEvaluationBundle(evalId);
+    if (!bundle) {
+      await store.failEvaluationJob(job.id, `Evaluation ${evalId} not found`, nowUtcIso(clock));
+      return { processed: false, error: `Evaluation ${evalId} not found` };
+    }
+
+    const ksState = await store.getPlatformState("kill_switch", { enabled: false });
+    if (ksState?.enabled && !options.allowUnderKillSwitch) {
+      await store.completeEvaluationJob(job.id, nowUtcIso(clock));
+      return { processed: true, halted: true, reason: "KILL_SWITCH_ACTIVE", jobId: job.id, evaluationId: evalId };
+    }
+
+    const jobPayload = job.payload || {};
+    const sample = verificationTelemetry
+      ? await verificationTelemetry.sampleRecovery(evalId, {
+          forceFreshSample: jobPayload.forceFreshSample !== false,
+          simulateRegression: Boolean(jobPayload.simulateRegression),
+          observedAt: jobPayload.observedAt || nowUtcIso(clock),
+          bypassCache: true,
+        })
+      : { hasFreshSample: false };
+
+    const holdOutcome = evaluateVerificationHold({
+      currentVerification: bundle.verification || {},
+      sample,
+      operatorReported: Boolean(bundle.verification?.operator_reported_recovery),
+      note: jobPayload.note || "",
+      holdSeconds: bundle.verification?.hold_seconds ?? sloConfig?.safety?.holdWindowSeconds ?? 600,
+      nowUtc: nowUtcIso(clock),
+    });
+
+    const completedAt = nowUtcIso(clock);
+    await store.saveVerificationTx({
+      evaluationId: evalId,
+      verification: holdOutcome.verification,
+      auditEvent: {
+        entity_id: evalId,
+        event_type: "verification_hold_sampled",
+        actor: "worker",
+        occurred_at: completedAt,
+        payload: {
+          reasonCode: holdOutcome.reasonCode,
+          accepted: holdOutcome.accepted,
+          bypassedCache: sample?.metadata?.bypassedCache ?? true,
+          domainState: holdOutcome.verification.domain_state,
+        },
+      },
+    });
+
+    await store.completeEvaluationJob(job.id, completedAt);
+    if (
+      holdOutcome.reasonCode === "HOLD_IN_PROGRESS" &&
+      options.requeueHold === true &&
+      typeof store.enqueueVerificationHoldJob === "function"
+    ) {
+      await store.enqueueVerificationHoldJob({
+        evaluationId: evalId,
+        payload: { forceFreshSample: true, note: jobPayload.note || "" },
+        createdAt: completedAt,
+      });
+    }
+
+    return {
+      processed: true,
+      jobId: job.id,
+      evaluationId: evalId,
+      reasonCode: holdOutcome.reasonCode,
+      domainState: holdOutcome.verification.domain_state,
+    };
+  } catch (err) {
+    await store.failEvaluationJob(job.id, err?.message || String(err), nowUtcIso(clock)).catch(() => {});
     return { processed: false, error: err?.message || String(err) };
   }
 }

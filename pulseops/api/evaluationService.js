@@ -10,6 +10,8 @@ import { nowUtcIso } from "./serializers/timestamps.js";
 import { createApiError } from "./middleware/errorHandler.js";
 import { assertEvaluationTransition } from "../core/fsm.js";
 import { evaluateEvaluationSafetyChain } from "../core/safetyChain.js";
+import { evaluateVerificationHold } from "../core/verificationHold.js";
+import { generateEvaluationPirMarkdown } from "../core/learning.js";
 import { validateAndNormalizeArtifacts } from "../core/evidence/validate.js";
 import { decodeUploadedArtifacts } from "../adapters/evidenceParser.js";
 
@@ -24,6 +26,8 @@ const AUTHORIZING_ROLES = ["SRE", "Platform Engineer", "Service Owner"];
 export function createEvaluationService({
   store,
   evidenceStorage,
+  verificationTelemetry = null,
+  selfTelemetry = null,
   clock,
   sloConfig,
   agentConfig,
@@ -546,7 +550,18 @@ export function createEvaluationService({
       });
     },
 
-    async verifyRecovery(id, { recovered = false, note = "" } = {}, actor = "SRE") {
+    async verifyRecovery(
+      id,
+      {
+        recovered = false,
+        note = "",
+        forceFreshSample = false,
+        simulateRegression = false,
+        observedAt = null,
+        sampleOverride = null,
+      } = {},
+      actor = "SRE"
+    ) {
       await assertStoreReachable();
       const bundle = await loadBundleOrThrow(id);
       const executed = bundle.decision?.executedActions || [];
@@ -558,44 +573,89 @@ export function createEvaluationService({
         );
       }
 
-      const currentDomainState = bundle.verification?.domain_state || "EXECUTED";
-      assertEvaluationTransition(currentDomainState, "RECOVERY_NOT_VERIFIED");
-
       const occurredAt = nowUtcIso(clock);
-      // `recovered: true` in request body is NEVER accepted alone as proof
-      const updatedVerification = {
-        ...(bundle.verification || {}),
-        domain_state: "RECOVERY_NOT_VERIFIED",
-        state: "recovery_not_verified",
-        operator_reported_recovery: Boolean(recovered),
-        independently_observed: false,
-        hold_window_satisfied: false,
-        summary: recovered
-          ? "Operator reported recovery, but fresh telemetry across the continuous hold window has not yet been independently verified."
-          : note || "Recovery not verified; symptom persists.",
-        can_close_incident: false,
-        updated_at: occurredAt,
-      };
+      const currentDomainState = bundle.verification?.domain_state || "EXECUTED";
+      const sample = verificationTelemetry
+        ? await verificationTelemetry.sampleRecovery(id, {
+            forceFreshSample,
+            simulateRegression,
+            observedAt,
+            sampleOverride,
+            bypassCache: true,
+          })
+        : sampleOverride || { hasFreshSample: false };
+
+      const holdSeconds =
+        bundle.verification?.hold_seconds ??
+        sloConfig?.safety?.holdWindowSeconds ??
+        600;
+
+      const holdOutcome = evaluateVerificationHold({
+        currentVerification: bundle.verification || {},
+        sample,
+        operatorReported: Boolean(recovered),
+        note,
+        holdSeconds,
+        nowUtc: occurredAt,
+      });
+
+      const nextDomainState = holdOutcome.verification.domain_state;
+      if (
+        nextDomainState === "RECOVERY_VERIFIED" &&
+        currentDomainState !== "VERIFYING" &&
+        currentDomainState !== "RECOVERY_VERIFIED"
+      ) {
+        assertEvaluationTransition(currentDomainState, "VERIFYING");
+        assertEvaluationTransition("VERIFYING", "RECOVERY_VERIFIED");
+      } else if (!(currentDomainState === "RECOVERY_VERIFIED" && nextDomainState === "RECOVERY_VERIFIED")) {
+        assertEvaluationTransition(currentDomainState, nextDomainState);
+      }
+
+      if (selfTelemetry?.recordVerification) {
+        selfTelemetry.recordVerification({
+          verified: nextDomainState === "RECOVERY_VERIFIED",
+          bypassedCache: Boolean(sample?.metadata?.bypassedCache),
+        });
+      }
 
       await store.saveVerificationTx({
         evaluationId: id,
-        verification: updatedVerification,
+        verification: holdOutcome.verification,
         auditEvent: {
           entity_id: id,
           event_type: "verification_checked",
           actor,
           occurred_at: occurredAt,
-          payload: { operatorClaimedRecovered: Boolean(recovered), verified: false },
+          payload: {
+            operatorClaimedRecovered: Boolean(recovered),
+            verified: nextDomainState === "RECOVERY_VERIFIED",
+            reasonCode: holdOutcome.reasonCode,
+            accepted: holdOutcome.accepted,
+            bypassedCache: Boolean(sample?.metadata?.bypassedCache),
+          },
         },
       });
+
+      if (
+        holdOutcome.reasonCode === "HOLD_IN_PROGRESS" &&
+        dispatchMode === "async" &&
+        typeof store.enqueueVerificationHoldJob === "function"
+      ) {
+        await store.enqueueVerificationHoldJob({
+          evaluationId: id,
+          payload: { forceFreshSample: true, note },
+          createdAt: occurredAt,
+        });
+      }
 
       const refreshed = await loadBundleOrThrow(id);
       return serializeEvaluationRun(refreshed);
     },
 
-    async closeEvaluation(id, { rationale = "", actorKind = "human" } = {}, actor = "SRE") {
+    async closeEvaluation(id, { rationale = "", pirSummary = "", actorKind = "human" } = {}, actor = "SRE") {
       await assertStoreReachable();
-      if (!AUTHORIZING_ROLES.includes(actor)) {
+      const effectiveActorKind = actor === "agent" || actorKind === "agent" ? "agent" : "human";
+      if (effectiveActorKind !== "agent" && !AUTHORIZING_ROLES.includes(actor)) {
         throw createApiError(
           403,
           "FORBIDDEN_ROLE",
@@ -604,13 +664,18 @@ export function createEvaluationService({
       }
       const bundle = await loadBundleOrThrow(id);
       const ver = bundle.verification || {};
-      assertEvaluationTransition(ver.domain_state || "PROPOSED", "CLOSED", {
-        actorKind,
+      const currentState = ver.domain_state || "PROPOSED";
+      const fsmCtx = {
+        actorKind: effectiveActorKind,
         independentlyObserved: Boolean(ver.independently_observed),
         holdWindowSatisfied: Boolean(ver.hold_window_satisfied),
         causeRemovedAt: ver.cause_removed_at,
         symptomResolvedAt: ver.symptom_resolved_at,
-      });
+      };
+      if (currentState !== "HUMAN_CLOSURE") {
+        assertEvaluationTransition(currentState, "HUMAN_CLOSURE", fsmCtx);
+      }
+      assertEvaluationTransition("HUMAN_CLOSURE", "CLOSED", fsmCtx);
 
       const occurredAt = nowUtcIso(clock);
       const updatedVerification = {
@@ -618,6 +683,7 @@ export function createEvaluationService({
         domain_state: "CLOSED",
         closed_at: occurredAt,
         closed_by: actor,
+        can_close_incident: false,
         summary: `Closed by ${actor}: ${rationale || "Verified recovery confirmed."}`,
         updated_at: occurredAt,
       };
@@ -630,12 +696,144 @@ export function createEvaluationService({
           event_type: "evaluation_closed",
           actor,
           occurred_at: occurredAt,
-          payload: { rationale },
+          payload: { rationale, actorKind: effectiveActorKind },
         },
       });
 
+      const postCloseBundle = await loadBundleOrThrow(id);
+      const basePir = generateEvaluationPirMarkdown({
+        evaluation: postCloseBundle.evaluation,
+        findings: postCloseBundle.findings,
+        hypotheses: postCloseBundle.hypotheses,
+        decision: postCloseBundle.decision,
+        verification: postCloseBundle.verification,
+        auditEvents: postCloseBundle.auditEvents,
+        learningRecords: postCloseBundle.learningRecords || [],
+      });
+      const pirMarkdown = String(pirSummary || "").trim()
+        ? `${basePir}\n\n## Operator Summary\n${String(pirSummary).trim()}\n`
+        : basePir;
+
+      if (typeof store.saveLearningRecordTx === "function") {
+        await store.saveLearningRecordTx({
+          record: {
+            id: `${id}-pir-${crypto.randomBytes(3).toString("hex")}`,
+            evaluation_id: id,
+            record_type: "pir",
+            field: "closure",
+            object_name: postCloseBundle.decision?.target || null,
+            old_value: { domainState: currentState },
+            new_value: { domainState: "CLOSED", closedBy: actor },
+            rationale: rationale || "Human closure completed after hold verification.",
+            pir_markdown: pirMarkdown,
+            calibration: null,
+            actor,
+            created_at: occurredAt,
+          },
+          auditEvent: {
+            entity_id: id,
+            event_type: "pir_generated",
+            actor,
+            occurred_at: occurredAt,
+            payload: { hasPirSummary: Boolean(String(pirSummary || "").trim()) },
+          },
+        });
+      }
+
       const refreshed = await loadBundleOrThrow(id);
       return serializeEvaluationRun(refreshed);
+    },
+
+    async recordCorrection(
+      id,
+      { field = "hypothesis", objectName = null, oldValue = null, newValue = null, rationale = "" } = {},
+      actor = "SRE"
+    ) {
+      await assertStoreReachable();
+      if (!AUTHORIZING_ROLES.includes(actor)) {
+        throw createApiError(
+          403,
+          "FORBIDDEN_ROLE",
+          `Role "${actor}" is not authorized to record evaluation corrections.`
+        );
+      }
+      if (!String(rationale || "").trim()) {
+        throw createApiError(
+          422,
+          "VALIDATION_ERROR",
+          "Correction rationale must not be empty.",
+          "Provide a clear explanation of why the attribution or finding is being corrected."
+        );
+      }
+      await loadBundleOrThrow(id);
+      const occurredAt = nowUtcIso(clock);
+      const corrId = `${id}-corr-${crypto.randomBytes(3).toString("hex")}`;
+
+      if (typeof store.saveLearningRecordTx === "function") {
+        await store.saveLearningRecordTx({
+          record: {
+            id: corrId,
+            evaluation_id: id,
+            record_type: "correction",
+            field: String(field || "hypothesis"),
+            object_name: objectName ? String(objectName) : null,
+            old_value: oldValue ?? null,
+            new_value: newValue ?? null,
+            rationale: String(rationale).trim(),
+            pir_markdown: null,
+            calibration: null,
+            actor,
+            created_at: occurredAt,
+          },
+          auditEvent: {
+            entity_id: id,
+            event_type: "correction_recorded",
+            actor,
+            occurred_at: occurredAt,
+            payload: { field, objectName, rationale: String(rationale).trim() },
+          },
+        });
+      }
+
+      if (typeof store.saveCorrection === "function") {
+        await store.saveCorrection({
+          id: corrId,
+          incidentId: id,
+          field: String(field || "hypothesis"),
+          objectName: objectName ? String(objectName) : null,
+          oldValue: oldValue ?? null,
+          newValue: newValue ?? null,
+          rationale: String(rationale).trim(),
+          actor,
+          createdAt: occurredAt,
+        });
+      }
+
+      const refreshed = await loadBundleOrThrow(id);
+      return serializeEvaluationRun(refreshed);
+    },
+
+    async getPir(id) {
+      await assertStoreReachable();
+      const bundle = await loadBundleOrThrow(id);
+      if (bundle.pir) {
+        return bundle.pir;
+      }
+      const markdown = generateEvaluationPirMarkdown({
+        evaluation: bundle.evaluation,
+        findings: bundle.findings,
+        hypotheses: bundle.hypotheses,
+        decision: bundle.decision,
+        verification: bundle.verification,
+        auditEvents: bundle.auditEvents,
+        learningRecords: bundle.learningRecords || [],
+      });
+      return {
+        incidentId: id,
+        recordId: null,
+        generatedAt: nowUtcIso(clock),
+        markdown,
+      };
     },
   };
 }

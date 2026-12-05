@@ -72,5 +72,20 @@ export function createEvaluationRoutes({ evaluationController }) {
     asyncHandler(evaluationController.closeEvaluation)
   );
 
+  router.get(
+    "/evaluations/:id/pir",
+    validateParamId("id"),
+    requireActorRole(),
+    asyncHandler(evaluationController.getPir)
+  );
+
+  router.post(
+    "/evaluations/:id/corrections",
+    validateParamId("id"),
+    requireActorRole(AUTHORIZING_ROLES),
+    validateRequestBody("CorrectionRequest"),
+    asyncHandler(evaluationController.recordCorrection)
+  );
+
   return router;
 }

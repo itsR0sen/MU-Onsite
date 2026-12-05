@@ -781,11 +781,13 @@ export function createPgEvaluationRepository({ pool, withTx }) {
           `INSERT INTO verifications (
              evaluation_id, domain_state, state, summary, cause_removed_at, symptom_resolved_at,
              hold_window_label, can_close_incident, prerequisites, operator_reported_recovery,
-             independently_observed, hold_window_satisfied, closed_at, closed_by, updated_at
+             independently_observed, hold_window_satisfied, closed_at, closed_by, updated_at,
+             hold_started_at, hold_seconds, last_fresh_sample_at, fresh_samples_ok, interrupted_at
            ) VALUES (
              $1, $2, $3, $4, $5, $6,
              $7, $8, $9::jsonb, $10,
-             $11, $12, $13, $14, $15
+             $11, $12, $13, $14, $15,
+             $16, $17, $18, $19, $20
            )
            ON CONFLICT (evaluation_id) DO UPDATE SET
              domain_state = EXCLUDED.domain_state,
@@ -801,7 +803,12 @@ export function createPgEvaluationRepository({ pool, withTx }) {
              hold_window_satisfied = EXCLUDED.hold_window_satisfied,
              closed_at = EXCLUDED.closed_at,
              closed_by = EXCLUDED.closed_by,
-             updated_at = EXCLUDED.updated_at`,
+             updated_at = EXCLUDED.updated_at,
+             hold_started_at = EXCLUDED.hold_started_at,
+             hold_seconds = EXCLUDED.hold_seconds,
+             last_fresh_sample_at = EXCLUDED.last_fresh_sample_at,
+             fresh_samples_ok = EXCLUDED.fresh_samples_ok,
+             interrupted_at = EXCLUDED.interrupted_at`,
           [
             evaluationId,
             verification.domain_state,
@@ -818,6 +825,11 @@ export function createPgEvaluationRepository({ pool, withTx }) {
             verification.closed_at ?? null,
             verification.closed_by ?? null,
             nowTs,
+            verification.hold_started_at ?? null,
+            Number(verification.hold_seconds ?? 600),
+            verification.last_fresh_sample_at ?? null,
+            Number(verification.fresh_samples_ok ?? 0),
+            verification.interrupted_at ?? null,
           ]
         );
 
@@ -840,6 +852,56 @@ export function createPgEvaluationRepository({ pool, withTx }) {
               auditEvent.event_type,
               auditEvent.actor,
               auditEvent.occurred_at || nowTs,
+              JSON.stringify(auditEvent.payload || {}),
+            ]
+          );
+        }
+      });
+    },
+
+    async enqueueVerificationHoldJob({ evaluationId, payload = {}, availableAt, createdAt }) {
+      const ts = createdAt || new Date().toISOString();
+      const { rows } = await pool.query(
+        `INSERT INTO outbox_events (evaluation_id, topic, payload, status, attempts, available_at, created_at)
+         VALUES ($1, 'evaluation.verify_hold', $2::jsonb, 'pending', 0, $3, $4)
+         RETURNING id, evaluation_id, topic, payload, status, created_at`,
+        [evaluationId, JSON.stringify({ evaluationId, ...payload }), availableAt || ts, ts]
+      );
+      return rows[0];
+    },
+
+    async saveLearningRecordTx({ record, auditEvent = null }) {
+      return withTx(async (client) => {
+        await client.query(
+          `INSERT INTO learning_records (
+             id, evaluation_id, record_type, field, object_name, old_value, new_value,
+             rationale, pir_markdown, calibration, actor, created_at
+           ) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8, $9, $10::jsonb, $11, $12)`,
+          [
+            record.id,
+            record.evaluation_id,
+            record.record_type,
+            record.field ?? null,
+            record.object_name ?? null,
+            JSON.stringify(record.old_value ?? null),
+            JSON.stringify(record.new_value ?? null),
+            record.rationale,
+            record.pir_markdown ?? null,
+            JSON.stringify(record.calibration ?? null),
+            record.actor || "SRE",
+            record.created_at || new Date().toISOString(),
+          ]
+        );
+        if (auditEvent) {
+          await client.query(
+            `INSERT INTO audit_events (evaluation_id, entity_id, event_type, actor, occurred_at, payload)
+             VALUES ($1, $2, $3, $4, $5, $6::jsonb)`,
+            [
+              record.evaluation_id,
+              auditEvent.entity_id || record.evaluation_id,
+              auditEvent.event_type,
+              auditEvent.actor,
+              auditEvent.occurred_at || record.created_at,
               JSON.stringify(auditEvent.payload || {}),
             ]
           );
@@ -1152,6 +1214,7 @@ export function createPgEvaluationRepository({ pool, withTx }) {
         verRes,
         trajRes,
         actRes,
+        learnRes,
       ] = await Promise.all([
         pool.query(`SELECT * FROM submitted_files WHERE evaluation_id = $1 ORDER BY created_at ASC, id ASC`, [evaluationId]),
         pool.query(`SELECT * FROM evaluation_stages WHERE evaluation_id = $1 ORDER BY stage_index ASC`, [evaluationId]),
@@ -1166,6 +1229,7 @@ export function createPgEvaluationRepository({ pool, withTx }) {
         pool.query(`SELECT * FROM verifications WHERE evaluation_id = $1 LIMIT 1`, [evaluationId]).catch(() => ({ rows: [] })),
         pool.query(`SELECT * FROM trajectory_steps WHERE evaluation_id = $1 ORDER BY step ASC, id ASC`, [evaluationId]).catch(() => ({ rows: [] })),
         pool.query(`SELECT * FROM executed_actions WHERE evaluation_id = $1 ORDER BY executed_at ASC, id ASC`, [evaluationId]).catch(() => ({ rows: [] })),
+        pool.query(`SELECT * FROM learning_records WHERE evaluation_id = $1 ORDER BY created_at DESC`, [evaluationId]).catch(() => ({ rows: [] })),
       ]);
 
       const decRow = decRes.rows[0];
@@ -1246,8 +1310,29 @@ export function createPgEvaluationRepository({ pool, withTx }) {
             hold_window_satisfied: Boolean(verRow.hold_window_satisfied),
             closed_at: verRow.closed_at ? new Date(verRow.closed_at).toISOString() : null,
             closed_by: verRow.closed_by || null,
+            hold_started_at: verRow.hold_started_at ? new Date(verRow.hold_started_at).toISOString() : null,
+            hold_seconds: Number(verRow.hold_seconds ?? 600),
+            last_fresh_sample_at: verRow.last_fresh_sample_at ? new Date(verRow.last_fresh_sample_at).toISOString() : null,
+            fresh_samples_ok: Number(verRow.fresh_samples_ok ?? 0),
+            interrupted_at: verRow.interrupted_at ? new Date(verRow.interrupted_at).toISOString() : null,
           }
         : evaluation.verification;
+
+      const learningRecords = learnRes.rows.map((r) => ({
+        id: r.id,
+        evaluation_id: r.evaluation_id,
+        record_type: r.record_type,
+        field: r.field,
+        object_name: r.object_name,
+        old_value: r.old_value,
+        new_value: r.new_value,
+        rationale: r.rationale,
+        pir_markdown: r.pir_markdown,
+        calibration: r.calibration,
+        actor: r.actor,
+        created_at: new Date(r.created_at).toISOString(),
+      }));
+      const pirRecord = learningRecords.find((r) => r.record_type === "pir");
 
       return {
         evaluation,
@@ -1322,6 +1407,15 @@ export function createPgEvaluationRepository({ pool, withTx }) {
           durationMs: Number(r.duration_ms ?? 0),
           tokens: Number(r.tokens ?? 0),
         })),
+        learningRecords,
+        pir: pirRecord
+          ? {
+              incidentId: evaluation.id,
+              recordId: pirRecord.id,
+              generatedAt: pirRecord.created_at,
+              markdown: pirRecord.pir_markdown,
+            }
+          : null,
       };
     },
 
