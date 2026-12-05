@@ -4,7 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "node api/dev.js",
+    "dev": "node dev.js",
+    "dev:api": "node api/dev.js",
+    "dev:ui": "npm --prefix ui run dev",
     "test": "LOG_LEVEL=silent npm run test:arch && LOG_LEVEL=silent npm run test:unit && LOG_LEVEL=silent npm run test:integration && LOG_LEVEL=silent npm run test:contract && LOG_LEVEL=silent npm run test:security && LOG_LEVEL=silent npm run test:system",
     "test:unit": "node --test tests/unit/*.test.js",
     "test:integration": "node --test tests/integration/*.test.js",
