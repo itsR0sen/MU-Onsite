@@ -1,5 +1,7 @@
 import pg from "pg";
 import { createDomainEvent } from "../core/events.js";
+import { runMigrations } from "../db/migrate.js";
+import { createPgEvaluationRepository } from "../db/repositories/evaluationRepository.js";
 
 const { Pool } = pg;
 
@@ -79,8 +81,21 @@ export function createPgStore({ connectionString, pool: externalPool } = {}) {
     };
   }
 
+  let migrated = false;
+  const evalRepo = createPgEvaluationRepository({ pool, withTx });
+
   return {
     kind: "postgres",
+    pool,
+    withTx,
+
+    async ensureMigrated() {
+      if (migrated) return;
+      await runMigrations(pool);
+      migrated = true;
+    },
+
+    ...evalRepo,
 
     async ping() {
       try {

@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { STAGE_DEFINITIONS, SUPPORTED_EXTENSIONS_LIST } from "./serializers/stageDefaults.js";
 import {
   serializeEvaluationRun,
@@ -9,14 +10,20 @@ import { nowUtcIso } from "./serializers/timestamps.js";
 import { createApiError } from "./middleware/errorHandler.js";
 
 /**
- * Backend Evaluation Application Service (Phase 1 Contract Lock).
- * Owns evaluation lifecycle orchestration and returns frontend-compatible DTOs
- * strictly through `evaluationSerializer.js`. Phase 2 swaps in PostgreSQL
- * repositories, `evidenceStorage`, and the `FOR UPDATE SKIP LOCKED` outbox worker.
+ * Backend Evaluation Application Service (Phase 2 Walking Skeleton).
+ * Persists all evaluation state in `store` (PostgreSQL or MemoryStore) and raw
+ * uploaded evidence via `evidenceStorage`, returning frontend-compatible DTOs
+ * strictly through `evaluationSerializer.js`.
  */
-export function createEvaluationService({ store, clock, sloConfig }) {
-  const bundles = new Map();
-  let seqCounter = 100;
+export function createEvaluationService({
+  store,
+  evidenceStorage,
+  clock,
+  sloConfig,
+  dispatchMode = "inline",
+  processOutboxTick = null,
+}) {
+  let seqCounter = 0;
 
   async function assertStoreReachable() {
     const ok = await store.ping();
@@ -35,214 +42,14 @@ export function createEvaluationService({ store, clock, sloConfig }) {
     return Boolean(ks?.enabled);
   }
 
-  function buildContractStubBundle({ id, files, profileKey = "live", actor = "SRE" }) {
-    const createdAt = nowUtcIso(clock);
-    const completedAt = createdAt;
-    const stages = STAGE_DEFINITIONS.map((def, idx) => ({
-      stage_id: def.id,
-      status: "done",
-      detail: `Completed ${def.label.toLowerCase()} stage.`,
-      duration_ms: 40 + idx * 15,
-      started_at: createdAt,
-      finished_at: completedAt,
-    }));
-
-    const executionLog = STAGE_DEFINITIONS.map((def, idx) => ({
-      id: `${id}-log-${idx + 1}`,
-      timestamp: createdAt,
-      stage_id: def.id,
-      level: "info",
-      message: `${def.label} completed deterministically.`,
-    }));
-
-    const submittedFiles = files.map((f, idx) => ({
-      id: `${id}-file-${idx + 1}`,
-      original_name: f.originalName || f.name || `artifact-${idx + 1}.json`,
-      extension: f.extension || ".json",
-      size_bytes: Number(f.sizeBytes ?? f.buffer?.length ?? 0),
-      status: "Ready",
-      detected_format: "json",
-    }));
-
-    return {
-      evaluation: {
-        id,
-        title: `Deterministic evaluation (${submittedFiles[0]?.original_name || "bundle"})`,
-        profile_key: profileKey,
-        severity: "SEV-1",
-        status: "completed",
-        created_at: createdAt,
-        completed_at: completedAt,
-        normalizer_version: "1.0.0",
-        errata_policy_used: "apply_errata",
-      },
-      submittedFiles,
-      stages,
-      executionLog,
-      evidence: [
-        {
-          evidence_id: `${id}-EV-MET-01`,
-          ui_category: "metrics",
-          title: "Upstream TCP connection overflow counter",
-          source: "Uploaded Bundle",
-          timestamp: createdAt,
-          query_or_ref: "/metric_series/0",
-          summary: "upstream_cx_overflow increased across evaluation window.",
-          flags: ["response_flag:UO"],
-          payload: { name: "envoy_cluster_upstream_cx_overflow", value: 3181 },
-        },
-        {
-          evidence_id: `${id}-EV-CHG-01`,
-          ui_category: "changes",
-          title: "GitOps DestinationRule maxConnections revision",
-          source: "GitOps",
-          timestamp: createdAt,
-          query_or_ref: "/config_revisions/0",
-          summary: "trafficPolicy.connectionPool.tcp.maxConnections changed 200 -> 20.",
-          flags: ["gitops"],
-          payload: { objectKind: "DestinationRule", objectName: "ledger-service" },
-        },
-      ],
-      findings: [
-        {
-          id: `${id}-FND-01`,
-          title: "User-visible SLO burn detected on edge path",
-          severity: "SEV-1",
-          category: "SLO Burn",
-          summary: "User-visible error budget burn breached multi-window threshold.",
-          impact: "Elevated 503 UO failures on synchronous edge path.",
-          evidence_ids: [`${id}-EV-MET-01`],
-        },
-      ],
-      sliSummary: {
-        objective: sloConfig?.availability?.objective ?? 0.999,
-        rawTotal: 30000,
-        rawErrors: 1980,
-        rawErrorRate: 0.066,
-        userVisibleTotal: 30000,
-        userVisibleErrors: 1980,
-        userVisibleErrorRate: 0.066,
-        userVisibleSli: 0.934,
-        burn5m: 66.0,
-        burn1hCleanPrior: 5.5,
-        shouldPage: true,
-        budgetRemainingPct: 18.4,
-        cleanPriorAssumption: "5m sample assumes clean prior 55m",
-        exclusions: [],
-        tiers: [],
-      },
-      hypotheses: [
-        {
-          id: `${id}-HYP-01`,
-          rank: 1,
-          title: "TCP connection pool collapse in DestinationRule/ledger-service",
-          mechanism: "Reduced maxConnections (200 -> 20) triggers immediate 503 UO overflow.",
-          confidence: 0.88,
-          confidence_basis: "Backed by 1 metric and 1 GitOps change record",
-          status: "attributed",
-          object_kind: "DestinationRule",
-          object_name: "ledger-service",
-          field: "trafficPolicy.connectionPool.tcp.maxConnections",
-          previous_value: "200",
-          current_value: "20",
-          commit_sha: "a1b2c3d",
-          principal: "automation-bot",
-          evidence_ids: [`${id}-EV-MET-01`, `${id}-EV-CHG-01`],
-          supporting_evidence_ids: [`${id}-EV-MET-01`, `${id}-EV-CHG-01`],
-          contradictory_evidence_ids: [],
-          unknowns: [],
-          ruled_out_reason: null,
-        },
-      ],
-      sourcesSearched: [
-        { source: "git", hits: 1 },
-        { source: "gitops", hits: 1 },
-        { source: "k8s_audit", hits: 0 },
-        { source: "feature_flag", hits: 0 },
-      ],
-      promptInjections: [],
-      unknowns: [],
-      decision: {
-        id: `${id}-DEC-01`,
-        recommended_action: "Open field-level GitOps revert PR restoring maxConnections to 200",
-        target: "DestinationRule/ledger-service",
-        reasoning: "Field-level GitOps revert removes TCP pool bottleneck without controller drift.",
-        expected_outcome: "Restore upstream pool capacity and clear 503 UO overflow.",
-        autonomy_level: "L1",
-        reversible: true,
-        idempotency_class: "git-pr-idempotent",
-        actionable: true,
-        blocked_reason: null,
-        blast_radius: {
-          affectedServices: ["gateway-edge", "payments-api", "ledger-service"],
-          affectedRoutes: ["/v1/payments/charge"],
-          excludedOffPath: ["notification-service"],
-        },
-        ladder: [
-          {
-            step: 1,
-            action: "open_revert_pr",
-            target: "DestinationRule/ledger-service",
-            autonomy: "L1",
-            reversible: true,
-            status: "awaiting_approval",
-          },
-        ],
-        rejected_alternatives: [
-          {
-            option: "Direct live cluster patch",
-            reasonRejected: "Conflicts with GitOps controller reconciliation.",
-          },
-        ],
-      },
-      approval: {
-        status: "pending",
-        decided_by: null,
-        decided_at: null,
-        rationale: null,
-      },
-      executedActions: [],
-      safetyChecks: [
-        {
-          id: `${id}-SAF-01`,
-          guard: "ApprovalGateGuard",
-          status: "approval_required",
-          category: "Approval Gate",
-          reason: "L1 autonomy requires explicit human approval before execution.",
-          policy_ref: "autonomy.level = L1",
-        },
-      ],
-      verification: {
-        domain_state: "PROPOSED",
-        state: "proposed",
-        summary: "Evaluation completed; proposed L1 remediation awaits human approval.",
-        cause_removed_at: null,
-        symptom_resolved_at: null,
-        hold_window_label: "10m continuous hold required after execution",
-        can_close_incident: false,
-        prerequisites: [
-          "Approve the proposed remediation plan",
-          "Execute the approved action",
-          "Satisfy fresh telemetry across the continuous hold window",
-        ],
-      },
-      auditEvents: [
-        {
-          seq: 1,
-          entity_id: id,
-          event_type: "evaluation_created",
-          actor,
-          occurred_at: createdAt,
-          payload: { fileCount: submittedFiles.length },
-        },
-      ],
-      trajectorySteps: [],
-      idempotencyMap: new Map(),
-    };
+  function nextEvaluationId() {
+    seqCounter += 1;
+    const suffix = crypto.randomBytes(3).toString("hex").toUpperCase();
+    return `EVAL-${Date.now().toString(36).toUpperCase()}-${String(seqCounter).padStart(2, "0")}${suffix}`;
   }
 
-  function loadBundleOrThrow(id) {
-    const bundle = bundles.get(id);
+  async function loadBundleOrThrow(id) {
+    const bundle = await store.getEvaluationBundle(id);
     if (!bundle) {
       throw createApiError(404, "NOT_FOUND", `Evaluation run "${id}" not found.`);
     }
@@ -265,6 +72,7 @@ export function createEvaluationService({ store, clock, sloConfig }) {
       let warningCount = 0;
       let invalidCount = 0;
       let unsupportedCount = 0;
+      const errataPolicy = sloConfig?.errataPolicy || "apply_errata";
 
       files.forEach((f, idx) => {
         const fileId = f.id || `file-${idx + 1}`;
@@ -283,7 +91,7 @@ export function createEvaluationService({ store, clock, sloConfig }) {
             warnings: [],
             errors: [`Unsupported extension "${ext || "none"}".`],
             keyReport: {},
-            errataReadingUsed: "apply_errata",
+            errataReadingUsed: errataPolicy,
             note: "Unsupported file extension.",
             localOnly: false,
           };
@@ -302,7 +110,7 @@ export function createEvaluationService({ store, clock, sloConfig }) {
             warnings: [],
             errors: ["Empty file (0 bytes)."],
             keyReport: {},
-            errataReadingUsed: "apply_errata",
+            errataReadingUsed: errataPolicy,
             note: "Empty artifact rejected.",
             localOnly: false,
           };
@@ -320,7 +128,7 @@ export function createEvaluationService({ store, clock, sloConfig }) {
           warnings: [],
           errors: [],
           keyReport: {},
-          errataReadingUsed: "apply_errata",
+          errataReadingUsed: errataPolicy,
           note: "Server-side validation passed.",
           localOnly: false,
         };
@@ -349,12 +157,17 @@ export function createEvaluationService({ store, clock, sloConfig }) {
           localOnly: false,
           disclaimer: "Server-side structural validation report.",
         },
-        errataPolicyUsed: "apply_errata",
+        errataPolicyUsed: errataPolicy,
         isMock: false,
       };
     },
 
-    async createEvaluation({ files = [], profileKey = "live", actor = "SRE" } = {}) {
+    async createEvaluation({
+      files = [],
+      profileKey = "live",
+      actor = "SRE",
+      beforeOutboxHook = null,
+    } = {}) {
       await assertStoreReachable();
       if (await isKillSwitchActive()) {
         throw createApiError(
@@ -388,64 +201,158 @@ export function createEvaluationService({ store, clock, sloConfig }) {
         }
       }
 
-      seqCounter += 1;
-      const id = `EVAL-${seqCounter}`;
-      const bundle = buildContractStubBundle({ id, files, profileKey, actor });
-      bundles.set(id, bundle);
+      const id = nextEvaluationId();
+      const createdAt = nowUtcIso(clock);
+      const errataPolicyUsed =
+        profileKey === "use_original" || profileKey === "part1"
+          ? "use_original"
+          : sloConfig?.errataPolicy || "apply_errata";
 
+      const submittedFiles = [];
+      try {
+        for (let idx = 0; idx < files.length; idx += 1) {
+          const f = files[idx];
+          const fileId = `${id}-file-${idx + 1}`;
+          const rawBuffer = Buffer.isBuffer(f.buffer)
+            ? f.buffer
+            : Buffer.from(f.buffer || "", "utf8");
+          const stored = await evidenceStorage.putArtifact({
+            evaluationId: id,
+            fileId,
+            buffer: rawBuffer,
+          });
+          const ext = (f.extension || "").toLowerCase();
+          submittedFiles.push({
+            id: fileId,
+            original_name: f.originalName || f.name || `artifact-${idx + 1}${ext}`,
+            extension: ext,
+            mime_type: f.mimeType || "application/octet-stream",
+            size_bytes: stored.sizeBytes,
+            storage_ref: stored.storageRef,
+            sha256: stored.sha256,
+            detected_format: ext === ".yml" ? "yaml" : ext.slice(1) || "unknown",
+            status: "Ready",
+            validation_json: null,
+            created_at: createdAt,
+          });
+        }
+
+        const stages = STAGE_DEFINITIONS.map((def, idx) => ({
+          stage_index: idx,
+          stage_id: def.id,
+          status: "pending",
+          detail: "",
+          duration_ms: null,
+          started_at: null,
+          finished_at: null,
+        }));
+
+        await store.createEvaluationTx({
+          evaluation: {
+            id,
+            title: `Evaluation (${submittedFiles[0]?.original_name || "bundle"})`,
+            profile_key: profileKey || "live",
+            severity: "UNATTRIBUTED",
+            status: "running",
+            normalizer_version: "1.0.0",
+            errata_policy_used: errataPolicyUsed,
+            sli_summary: null,
+            sources_searched: [],
+            prompt_injections: [],
+            unknowns: [],
+            validation_report: null,
+            decision: null,
+            safetyChecks: [],
+            verification: null,
+            created_at: createdAt,
+            completed_at: null,
+            updated_at: createdAt,
+          },
+          submittedFiles,
+          stages,
+          auditEvent: {
+            entity_id: id,
+            event_type: "evaluation_created",
+            actor,
+            occurred_at: createdAt,
+            payload: { fileCount: submittedFiles.length, profileKey },
+          },
+          outboxEvent: {
+            topic: "evaluation.run",
+            payload: { evaluationId: id, actor, profileKey },
+            available_at: createdAt,
+            created_at: createdAt,
+          },
+          beforeOutboxHook,
+        });
+      } catch (err) {
+        await evidenceStorage.deleteArtifacts(id).catch(() => {});
+        throw err;
+      }
+
+      if (dispatchMode === "inline" && typeof processOutboxTick === "function") {
+        await processOutboxTick();
+      }
+
+      const progress = await store.getEvaluationProgressBundle(id);
       return {
         runId: id,
-        status: bundle.evaluation.status,
+        status: progress?.evaluation?.status || "running",
         isMock: false,
       };
     },
 
     async listEvaluations() {
-      return [...bundles.values()]
-        .sort(
-          (a, b) =>
-            Date.parse(b.evaluation.created_at) - Date.parse(a.evaluation.created_at)
-        )
-        .map((b) => serializeEvaluationSummary(b));
+      const rows = await store.listEvaluationSummaries();
+      return rows.map((b) => serializeEvaluationSummary(b));
     },
 
     async getEvaluation(id) {
-      const bundle = loadBundleOrThrow(id);
+      const bundle = await loadBundleOrThrow(id);
       return serializeEvaluationRun(bundle);
     },
 
     async getEvaluationProgress(id) {
-      const bundle = loadBundleOrThrow(id);
-      return serializeProgressSnapshot(bundle);
+      const progress = await store.getEvaluationProgressBundle(id);
+      if (!progress) {
+        throw createApiError(404, "NOT_FOUND", `Evaluation run "${id}" not found.`);
+      }
+      return serializeProgressSnapshot(progress);
     },
 
     async submitApproval(id, { decision, rationale = "" } = {}, actor = "SRE") {
       await assertStoreReachable();
-      const bundle = loadBundleOrThrow(id);
-      if (!bundle.decision) {
+      const bundle = await loadBundleOrThrow(id);
+      const dec = bundle.decision;
+      if (!dec) {
         throw createApiError(409, "NO_DECISION", "Evaluation has no actionable remediation plan.");
       }
-      const blocked = bundle.safetyChecks.filter((c) => c.status === "blocked");
-      if (decision === "approved" && (blocked.length > 0 || !bundle.decision.actionable)) {
+      const blocked = (bundle.safetyChecks || []).filter((c) => c.status === "blocked");
+      if (decision === "approved" && (blocked.length > 0 || !dec.actionable)) {
         throw createApiError(
           409,
           "SAFETY_CHAIN_BLOCKED",
-          bundle.decision.blocked_reason || "Approval refused by Safety Chain."
+          dec.blocked_reason || "Approval refused by Safety Chain."
         );
       }
 
       const occurredAt = nowUtcIso(clock);
-      bundle.approval = {
-        status: decision,
-        decided_by: actor,
-        decided_at: occurredAt,
-        rationale: rationale.trim() || `${decision} by ${actor}`,
+      const cleanRationale = rationale.trim() || `${decision} by ${actor}`;
+      const updatedDecision = {
+        ...dec,
+        approval: {
+          status: decision,
+          decided_by: actor,
+          decided_at: occurredAt,
+          rationale: cleanRationale,
+        },
+        ladder: (dec.ladder || []).map((step, idx) =>
+          idx === 0 ? { ...step, status: decision === "approved" ? "approved" : decision } : step
+        ),
       };
-      bundle.decision.ladder = bundle.decision.ladder.map((step, idx) =>
-        idx === 0 ? { ...step, status: decision === "approved" ? "approved" : decision } : step
-      );
-      bundle.verification = {
-        ...bundle.verification,
+
+      const updatedVerification = {
+        ...(bundle.verification || {}),
         domain_state:
           decision === "approved"
             ? "APPROVED"
@@ -458,26 +365,34 @@ export function createEvaluationService({ store, clock, sloConfig }) {
             ? `Approved by ${actor}; awaiting bounded execution (approval never executes actions automatically).`
             : `Plan ${decision} by ${actor}; execution remains locked.`,
       };
-      bundle.auditEvents.push({
-        seq: bundle.auditEvents.length + 1,
-        entity_id: id,
-        event_type:
+
+      await store.updateEvaluation(id, {
+        decision: updatedDecision,
+        verification: updatedVerification,
+        updated_at: occurredAt,
+      });
+
+      await store.appendEvaluationAuditEvent({
+        evaluationId: id,
+        entityId: id,
+        eventType:
           decision === "approved"
             ? "plan_approved"
             : decision === "rejected"
             ? "plan_rejected"
             : "plan_escalated",
         actor,
-        occurred_at: occurredAt,
-        payload: { decision, rationale: bundle.approval.rationale },
+        occurredAt,
+        payload: { decision, rationale: cleanRationale },
       });
 
-      return serializeEvaluationRun(bundle);
+      const refreshed = await loadBundleOrThrow(id);
+      return serializeEvaluationRun(refreshed);
     },
 
     async executeAction(id, { step = 1, idempotencyKey } = {}, actor = "SRE") {
       await assertStoreReachable();
-      const bundle = loadBundleOrThrow(id);
+      const bundle = await loadBundleOrThrow(id);
       if (await isKillSwitchActive()) {
         throw createApiError(
           409,
@@ -485,15 +400,16 @@ export function createEvaluationService({ store, clock, sloConfig }) {
           "Execution refused: Emergency Halt (L0) kill switch is active."
         );
       }
-      const blocked = bundle.safetyChecks.filter((c) => c.status === "blocked");
-      if (blocked.length > 0 || !bundle.decision?.actionable) {
+      const dec = bundle.decision;
+      const blocked = (bundle.safetyChecks || []).filter((c) => c.status === "blocked");
+      if (blocked.length > 0 || !dec?.actionable) {
         throw createApiError(
           409,
           "SAFETY_CHAIN_BLOCKED",
-          bundle.decision?.blocked_reason || "Execution refused by Safety Chain."
+          dec?.blocked_reason || "Execution refused by Safety Chain."
         );
       }
-      if (bundle.approval?.status !== "approved") {
+      if (dec.approval?.status !== "approved") {
         throw createApiError(
           409,
           "APPROVAL_REQUIRED",
@@ -502,25 +418,31 @@ export function createEvaluationService({ store, clock, sloConfig }) {
       }
 
       const occurredAt = nowUtcIso(clock);
-      if (bundle.idempotencyMap.has(idempotencyKey)) {
-        const storedAction = bundle.idempotencyMap.get(idempotencyKey);
-        bundle.auditEvents.push({
-          seq: bundle.auditEvents.length + 1,
-          entity_id: id,
-          event_type: "action_replayed",
+      const existingAction = (dec.executedActions || []).find(
+        (a) => a.idempotency_key === idempotencyKey || a.idempotencyKey === idempotencyKey
+      );
+      if (existingAction) {
+        await store.appendEvaluationAuditEvent({
+          evaluationId: id,
+          entityId: id,
+          eventType: "action_replayed",
           actor,
-          occurred_at: occurredAt,
+          occurredAt,
           payload: { idempotencyKey, step },
         });
+        const replayedBundle = await loadBundleOrThrow(id);
         return serializeExecuteActionResponse({
-          bundle,
+          bundle: replayedBundle,
           replayed: true,
-          action: storedAction,
+          action: existingAction,
         });
       }
 
-      const ladderStep =
-        bundle.decision.ladder.find((s) => s.step === step) || bundle.decision.ladder[0];
+      const ladderStep = (dec.ladder || []).find((s) => s.step === step) || dec.ladder?.[0];
+      if (!ladderStep) {
+        throw createApiError(404, "NOT_FOUND", `Recovery step ${step} not found.`);
+      }
+
       const actionRecord = {
         step: ladderStep.step,
         action: ladderStep.action,
@@ -530,31 +452,43 @@ export function createEvaluationService({ store, clock, sloConfig }) {
         status: "succeeded",
         message: `Executed ${ladderStep.action} on ${ladderStep.target}.`,
       };
-      bundle.idempotencyMap.set(idempotencyKey, actionRecord);
-      bundle.executedActions.push(actionRecord);
-      bundle.decision.ladder = bundle.decision.ladder.map((s) =>
-        s.step === ladderStep.step ? { ...s, status: "executed" } : s
-      );
-      bundle.verification = {
-        ...bundle.verification,
+
+      const updatedDecision = {
+        ...dec,
+        executedActions: [...(dec.executedActions || []), actionRecord],
+        ladder: (dec.ladder || []).map((s) =>
+          s.step === ladderStep.step ? { ...s, status: "executed" } : s
+        ),
+      };
+
+      const updatedVerification = {
+        ...(bundle.verification || {}),
         domain_state: "EXECUTED",
         state: "executed",
-        cause_removed_at: occurredAt,
+        cause_removed_at: bundle.verification?.cause_removed_at || occurredAt,
         symptom_resolved_at: null,
         summary: `Action executed by ${actor}; fresh telemetry across hold window required before recovery_verified.`,
         can_close_incident: false,
       };
-      bundle.auditEvents.push({
-        seq: bundle.auditEvents.length + 1,
-        entity_id: id,
-        event_type: "action_executed",
+
+      await store.updateEvaluation(id, {
+        decision: updatedDecision,
+        verification: updatedVerification,
+        updated_at: occurredAt,
+      });
+
+      await store.appendEvaluationAuditEvent({
+        evaluationId: id,
+        entityId: id,
+        eventType: "action_executed",
         actor,
-        occurred_at: occurredAt,
+        occurredAt,
         payload: { step: ladderStep.step, idempotencyKey },
       });
 
+      const refreshed = await loadBundleOrThrow(id);
       return serializeExecuteActionResponse({
-        bundle,
+        bundle: refreshed,
         replayed: false,
         action: actionRecord,
       });
@@ -562,8 +496,9 @@ export function createEvaluationService({ store, clock, sloConfig }) {
 
     async verifyRecovery(id, { recovered = false, note = "" } = {}, actor = "SRE") {
       await assertStoreReachable();
-      const bundle = loadBundleOrThrow(id);
-      if (bundle.executedActions.length === 0) {
+      const bundle = await loadBundleOrThrow(id);
+      const executed = bundle.decision?.executedActions || [];
+      if (executed.length === 0) {
         throw createApiError(
           409,
           "EXECUTION_REQUIRED",
@@ -572,9 +507,9 @@ export function createEvaluationService({ store, clock, sloConfig }) {
       }
 
       const occurredAt = nowUtcIso(clock);
-      // Contract & Safety rule: `recovered: true` in request body is NEVER accepted alone as proof
-      bundle.verification = {
-        ...bundle.verification,
+      // `recovered: true` in request body is NEVER accepted alone as proof
+      const updatedVerification = {
+        ...(bundle.verification || {}),
         domain_state: "RECOVERY_NOT_VERIFIED",
         state: "recovery_not_verified",
         operator_reported_recovery: Boolean(recovered),
@@ -585,21 +520,28 @@ export function createEvaluationService({ store, clock, sloConfig }) {
           : note || "Recovery not verified; symptom persists.",
         can_close_incident: false,
       };
-      bundle.auditEvents.push({
-        seq: bundle.auditEvents.length + 1,
-        entity_id: id,
-        event_type: "verification_checked",
+
+      await store.updateEvaluation(id, {
+        verification: updatedVerification,
+        updated_at: occurredAt,
+      });
+
+      await store.appendEvaluationAuditEvent({
+        evaluationId: id,
+        entityId: id,
+        eventType: "verification_checked",
         actor,
-        occurred_at: occurredAt,
+        occurredAt,
         payload: { operatorClaimedRecovered: Boolean(recovered), verified: false },
       });
 
-      return serializeEvaluationRun(bundle);
+      const refreshed = await loadBundleOrThrow(id);
+      return serializeEvaluationRun(refreshed);
     },
 
     async closeEvaluation(id, { rationale = "" } = {}, actor = "SRE") {
       await assertStoreReachable();
-      const bundle = loadBundleOrThrow(id);
+      const bundle = await loadBundleOrThrow(id);
       if (bundle.verification?.domain_state !== "RECOVERY_VERIFIED") {
         throw createApiError(
           409,
@@ -608,22 +550,30 @@ export function createEvaluationService({ store, clock, sloConfig }) {
         );
       }
       const occurredAt = nowUtcIso(clock);
-      bundle.verification = {
+      const updatedVerification = {
         ...bundle.verification,
         domain_state: "CLOSED",
         closed_at: occurredAt,
         closed_by: actor,
         summary: `Closed by ${actor}: ${rationale || "Verified recovery confirmed."}`,
       };
-      bundle.auditEvents.push({
-        seq: bundle.auditEvents.length + 1,
-        entity_id: id,
-        event_type: "evaluation_closed",
+
+      await store.updateEvaluation(id, {
+        verification: updatedVerification,
+        updated_at: occurredAt,
+      });
+
+      await store.appendEvaluationAuditEvent({
+        evaluationId: id,
+        entityId: id,
+        eventType: "evaluation_closed",
         actor,
-        occurred_at: occurredAt,
+        occurredAt,
         payload: { rationale },
       });
-      return serializeEvaluationRun(bundle);
+
+      const refreshed = await loadBundleOrThrow(id);
+      return serializeEvaluationRun(refreshed);
     },
   };
 }

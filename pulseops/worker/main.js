@@ -1,12 +1,13 @@
 import { fileURLToPath } from "node:url";
 import { EVENT_TYPES } from "../core/events.js";
+import { runOutboxWorkerTick } from "./outboxWorker.js";
 
 /**
  * Transactional Outbox Dispatcher & Dead-Man's Switch Worker.
- * Polls `outbox` using `FOR UPDATE SKIP LOCKED` (in Postgres) so multiple
- * API instances / worker ticks never execute an action twice.
+ * Polls `outbox` and `outbox_events` using `FOR UPDATE SKIP LOCKED` (in Postgres)
+ * so multiple API instances / worker ticks never execute an action or evaluation twice.
  */
-export async function runWorkerTick(container) {
+export async function runWorkerTick(container, options = {}) {
   const { store, remediation, notification, clock } = container;
   const now = clock.nowUtc();
 
@@ -14,11 +15,16 @@ export async function runWorkerTick(container) {
   try {
     await store.setPlatformState("worker_heartbeat", { ts: now });
     const stats = await store.getOutboxStats();
-    if (notification && stats.queueAgeMs > 15000) {
+    const evalStats =
+      typeof store.getEvaluationOutboxStats === "function"
+        ? await store.getEvaluationOutboxStats()
+        : { queueAgeMs: 0 };
+    const maxAgeMs = Math.max(stats.queueAgeMs || 0, evalStats.queueAgeMs || 0);
+    if (notification && maxAgeMs > 15000) {
       await notification.notify({
         alertName: "WorkerStallAlert",
         state: "FIRING",
-        detail: `Outbox queue age ${stats.queueAgeMs}ms exceeded 15,000ms threshold`,
+        detail: `Outbox queue age ${maxAgeMs}ms exceeded 15,000ms threshold`,
         entityId: "worker",
       });
     }
@@ -27,7 +33,13 @@ export async function runWorkerTick(container) {
     return { processed: false, reason: "store_unreachable" };
   }
 
-  // Claim next pending outbox entry atomically (SKIP LOCKED in Postgres)
+  // First process pending Sprint 2 evaluation outbox jobs
+  const evalResult = await runOutboxWorkerTick(container, options);
+  if (evalResult.processed || evalResult.interruptedAfterStage) {
+    return evalResult;
+  }
+
+  // Claim next pending legacy incident outbox entry atomically (SKIP LOCKED in Postgres)
   const row = await store.claimNextOutbox();
   if (!row) {
     return { processed: false };
@@ -79,6 +91,8 @@ const isMain = process.argv[1] === fileURLToPath(import.meta.url);
 if (isMain) {
   const { createContainer } = await import("../api/container.js");
   const container = createContainer({ instanceId: "worker" });
+  await container.store.ensureMigrated?.();
+  await container.store.requeueInterruptedJobs?.();
   console.log(`[PulseOps Worker] started (store=${container.store.kind})`);
 
   const timer = setInterval(() => {

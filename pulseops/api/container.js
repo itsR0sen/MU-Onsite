@@ -6,6 +6,10 @@ import { assertPortContract, createSystemClock } from "../ports/index.js";
 import { DEFAULT_AGENT_CONFIG, DEFAULT_SLO_CONFIG, normalizeSloConfig } from "../core/config.js";
 import { createMemoryStore } from "../adapters/memoryStore.js";
 import { createPgStore } from "../adapters/pgStore.js";
+import {
+  createDiskEvidenceStorage,
+  createMemoryEvidenceStorage,
+} from "../adapters/evidenceStorage.js";
 import { createReasoningRulesAdapter } from "../adapters/reasoningRules.js";
 import { createReasoningLlmAdapter } from "../adapters/reasoningLlm.js";
 import { createReasoningFaultAdapter } from "../adapters/reasoningFault.js";
@@ -108,6 +112,14 @@ export function createContainer(overrides = {}) {
   const selfTelemetry = overrides.selfTelemetry || createSelfTelemetry({ instanceId });
   const logger = overrides.logger || createStructuredLogger({ instanceId, level: overrides.logLevel });
 
+  const storageDir = overrides.evidenceStorageDir || process.env.EVIDENCE_STORAGE_DIR;
+  const evidenceStorage =
+    overrides.evidenceStorage ||
+    (storageDir || dbUrl.startsWith("postgres")
+      ? createDiskEvidenceStorage({ rootDir: storageDir })
+      : createMemoryEvidenceStorage());
+  assertPortContract("EvidenceStorage", evidenceStorage);
+
   // Wire optional live Prometheus/Loki/Tempo adapters with shared query budget
   const telemetryMode = overrides.telemetryAdapter || process.env.TELEMETRY_ADAPTER || "fixture";
   const liveTelemetry =
@@ -121,6 +133,7 @@ export function createContainer(overrides = {}) {
 
   const container = {
     store,
+    evidenceStorage,
     reasoning,
     remediation,
     notification,

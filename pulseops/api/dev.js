@@ -42,6 +42,10 @@ const container = createContainer({
 const app = createApp(container);
 
 const dbReachable = await container.store.ping().catch(() => false);
+if (dbReachable && typeof container.store.ensureMigrated === "function") {
+  await container.store.ensureMigrated();
+  await container.store.requeueInterruptedJobs?.();
+}
 container.logger.info("dev_startup", {
   port,
   storeKind: container.store.kind,

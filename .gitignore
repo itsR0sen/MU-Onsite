@@ -29,6 +29,7 @@ temp/
 *.sqlite
 *.db
 coverage/
+.data/
 
 # Node / JS / TS
 node_modules/

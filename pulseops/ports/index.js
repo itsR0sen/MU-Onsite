@@ -14,6 +14,7 @@ export const PORT_METHODS = Object.freeze({
   RemediationPort: ["dryRun", "execute", "compensate"],
   NotificationPort: ["notify"],
   AuditStore: ["appendEvent", "getHistory"],
+  EvidenceStorage: ["putArtifact", "getArtifact", "deleteArtifacts"],
   Clock: ["nowUtc"],
   IncidentCommand: [
     "replayScenario",

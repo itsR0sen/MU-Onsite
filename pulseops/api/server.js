@@ -33,6 +33,12 @@ const port = Number(process.env.PORT || 8080);
 const instanceId = process.env.INSTANCE_ID || `api-${port}`;
 
 const container = createContainer({ instanceId });
+if (typeof container.store.ensureMigrated === "function") {
+  const ok = await container.store.ping().catch(() => false);
+  if (ok) {
+    await container.store.ensureMigrated();
+  }
+}
 const app = createApp(container);
 
 const server = app.listen(port, "0.0.0.0", () => {

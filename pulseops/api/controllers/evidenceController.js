@@ -1,9 +1,21 @@
 export function createEvidenceController({ evaluationService }) {
   return {
     async validateEvidence(req, res) {
+      let clientIds = [];
+      if (typeof req.body?.fileIds === "string") {
+        try {
+          const parsed = JSON.parse(req.body.fileIds);
+          if (Array.isArray(parsed)) clientIds = parsed;
+        } catch {
+          clientIds = [];
+        }
+      }
       const files =
         Array.isArray(req.uploadedFiles) && req.uploadedFiles.length > 0
-          ? req.uploadedFiles
+          ? req.uploadedFiles.map((f, idx) => ({
+              ...f,
+              id: f.id || clientIds[idx] || `file-${idx + 1}`,
+            }))
           : Array.isArray(req.body?.files)
           ? req.body.files.map((f, idx) => {
               const name = f.name || f.originalName || `artifact-${idx + 1}.json`;

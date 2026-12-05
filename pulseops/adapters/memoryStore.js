@@ -19,6 +19,10 @@ export function createMemoryStore() {
   const trajectories = new Map();
   const corrections = [];
   const platformState = new Map();
+  const evaluations = new Map();
+  const evalOutbox = [];
+  let evalOutboxSeq = 1;
+  let evalAuditSeq = 1;
 
   // Fail-closed guard throwing 503 STORE_UNREACHABLE when store health is toggled off
   function assertHealthy() {
@@ -225,6 +229,257 @@ export function createMemoryStore() {
       assertHealthy();
       platformState.set(key, structuredClone(value));
       return value;
+    },
+
+    async ensureMigrated() {
+      return [];
+    },
+
+    async createEvaluationTx({
+      evaluation,
+      submittedFiles = [],
+      stages = [],
+      auditEvent = null,
+      outboxEvent = null,
+      beforeOutboxHook = null,
+    }) {
+      assertHealthy();
+      const snapshot = {
+        evaluation: structuredClone(evaluation),
+        submittedFiles: structuredClone(submittedFiles),
+        stages: structuredClone(stages),
+        executionLog: [],
+        evidence: [],
+        findings: [],
+        hypotheses: [],
+        auditEvents: auditEvent
+          ? [{ seq: 1, global_seq: evalAuditSeq++, evaluation_id: evaluation.id, ...structuredClone(auditEvent) }]
+          : [],
+        trajectorySteps: [],
+      };
+      if (typeof beforeOutboxHook === "function") {
+        await beforeOutboxHook(null);
+      }
+      let job = null;
+      if (outboxEvent) {
+        job = {
+          id: evalOutboxSeq++,
+          evaluationId: evaluation.id,
+          topic: outboxEvent.topic,
+          payload: structuredClone(outboxEvent.payload || {}),
+          status: "pending",
+          attempts: 0,
+          availableAt: outboxEvent.available_at || evaluation.created_at,
+          createdAt: outboxEvent.created_at || evaluation.created_at,
+          claimedAt: null,
+          processedAt: null,
+          lastError: null,
+        };
+        evalOutbox.push(job);
+      }
+      evaluations.set(evaluation.id, snapshot);
+      return { evaluationId: evaluation.id, outboxJob: structuredClone(job) };
+    },
+
+    async claimNextEvaluationJob({ topics = null, nowUtc = new Date().toISOString() } = {}) {
+      if (!healthy) return null;
+      const job = evalOutbox.find(
+        (j) =>
+          j.status === "pending" &&
+          (!j.availableAt || j.availableAt <= nowUtc) &&
+          (!topics || topics.length === 0 || topics.includes(j.topic))
+      );
+      if (!job) return null;
+      job.status = "processing";
+      job.claimedAt = nowUtc;
+      job.attempts += 1;
+      return structuredClone(job);
+    },
+
+    async requeueInterruptedJobs() {
+      let count = 0;
+      for (const j of evalOutbox) {
+        if (j.status === "processing") {
+          j.status = "pending";
+          j.claimedAt = null;
+          count += 1;
+        }
+      }
+      return count;
+    },
+
+    async completeEvaluationJob(jobId, nowUtc = new Date().toISOString()) {
+      assertHealthy();
+      const job = evalOutbox.find((j) => j.id === jobId);
+      if (job) {
+        job.status = "done";
+        job.processedAt = nowUtc;
+      }
+    },
+
+    async failEvaluationJob(jobId, errorMessage = "", nowUtc = new Date().toISOString()) {
+      if (!healthy) return;
+      const job = evalOutbox.find((j) => j.id === jobId);
+      if (job) {
+        job.status = "failed";
+        job.lastError = String(errorMessage || "Unknown error");
+        job.processedAt = nowUtc;
+      }
+    },
+
+    async getEvaluationOutboxStats() {
+      const pending = evalOutbox.filter((j) => j.status === "pending" || j.status === "processing");
+      const failed = evalOutbox.filter((j) => j.status === "failed");
+      let oldestAgeMs = 0;
+      if (pending.length > 0) {
+        const oldestMs = Math.min(...pending.map((j) => new Date(j.createdAt).getTime()));
+        oldestAgeMs = Math.max(0, Date.now() - oldestMs);
+      }
+      return { pendingCount: pending.length, failedCount: failed.length, queueAgeMs: oldestAgeMs };
+    },
+
+    async updateEvaluationStage(evaluationId, stageId, patch = {}) {
+      assertHealthy();
+      const bundle = evaluations.get(evaluationId);
+      if (!bundle) return;
+      const st = bundle.stages.find((s) => s.stage_id === stageId);
+      if (!st) return;
+      if (patch.status !== undefined) st.status = patch.status;
+      if (patch.detail !== undefined) st.detail = patch.detail;
+      if (patch.duration_ms !== undefined) st.duration_ms = patch.duration_ms;
+      if (patch.started_at !== undefined) st.started_at = patch.started_at;
+      if (patch.finished_at !== undefined) st.finished_at = patch.finished_at;
+    },
+
+    async appendExecutionLog(entry) {
+      assertHealthy();
+      const bundle = evaluations.get(entry.evaluation_id);
+      if (!bundle) return;
+      if (!bundle.executionLog.some((l) => l.id === entry.id)) {
+        bundle.executionLog.push(structuredClone(entry));
+      }
+    },
+
+    async appendEvaluationAuditEvent({
+      evaluationId,
+      entityId,
+      eventType,
+      actor,
+      occurredAt,
+      payload = {},
+    }) {
+      assertHealthy();
+      const bundle = evaluations.get(evaluationId);
+      if (!bundle) return null;
+      const row = {
+        seq: bundle.auditEvents.length + 1,
+        global_seq: evalAuditSeq++,
+        evaluation_id: evaluationId,
+        entity_id: entityId || evaluationId,
+        event_type: eventType,
+        actor: actor || "system",
+        occurred_at: occurredAt || new Date().toISOString(),
+        payload: structuredClone(payload),
+      };
+      bundle.auditEvents.push(row);
+      return structuredClone(row);
+    },
+
+    async updateEvaluation(evaluationId, patch = {}) {
+      assertHealthy();
+      const bundle = evaluations.get(evaluationId);
+      if (!bundle) return;
+      const e = bundle.evaluation;
+      if (patch.title !== undefined) e.title = patch.title;
+      if (patch.severity !== undefined) e.severity = patch.severity;
+      if (patch.status !== undefined) e.status = patch.status;
+      if (patch.normalizer_version !== undefined) e.normalizer_version = patch.normalizer_version;
+      if (patch.errata_policy_used !== undefined) e.errata_policy_used = patch.errata_policy_used;
+      if (Object.prototype.hasOwnProperty.call(patch, "sli_summary")) e.sli_summary = structuredClone(patch.sli_summary);
+      if (patch.sources_searched !== undefined) e.sources_searched = structuredClone(patch.sources_searched);
+      if (patch.prompt_injections !== undefined) e.prompt_injections = structuredClone(patch.prompt_injections);
+      if (patch.unknowns !== undefined) e.unknowns = structuredClone(patch.unknowns);
+      if (Object.prototype.hasOwnProperty.call(patch, "validation_report")) {
+        e.validation_report = structuredClone(patch.validation_report);
+      }
+      if (Object.prototype.hasOwnProperty.call(patch, "decision")) {
+        e.decision = structuredClone(patch.decision);
+      }
+      if (patch.safetyChecks !== undefined) {
+        e.safetyChecks = structuredClone(patch.safetyChecks);
+      }
+      if (Object.prototype.hasOwnProperty.call(patch, "verification")) {
+        e.verification = structuredClone(patch.verification);
+      }
+      if (patch.completed_at !== undefined) e.completed_at = patch.completed_at;
+      if (patch.updated_at !== undefined) e.updated_at = patch.updated_at;
+    },
+
+    async saveStageOutputs(
+      evaluationId,
+      { evidence = null, findings = null, hypotheses = null, submittedFileUpdates = null, evaluationPatch = null }
+    ) {
+      assertHealthy();
+      const bundle = evaluations.get(evaluationId);
+      if (!bundle) return;
+      if (Array.isArray(submittedFileUpdates)) {
+        for (const upd of submittedFileUpdates) {
+          const sf = bundle.submittedFiles.find((f) => f.id === upd.id);
+          if (sf) {
+            if (upd.detected_format !== undefined) sf.detected_format = upd.detected_format;
+            if (upd.status !== undefined) sf.status = upd.status;
+            if (upd.validation_json !== undefined) sf.validation_json = structuredClone(upd.validation_json);
+          }
+        }
+      }
+      if (Array.isArray(evidence)) bundle.evidence = structuredClone(evidence);
+      if (Array.isArray(findings)) bundle.findings = structuredClone(findings);
+      if (Array.isArray(hypotheses)) bundle.hypotheses = structuredClone(hypotheses);
+      if (evaluationPatch) {
+        await this.updateEvaluation(evaluationId, evaluationPatch);
+      }
+    },
+
+    async getEvaluationProgressBundle(evaluationId) {
+      const bundle = evaluations.get(evaluationId);
+      if (!bundle) return null;
+      return {
+        evaluation: structuredClone(bundle.evaluation),
+        stages: structuredClone(bundle.stages),
+        executionLog: structuredClone(bundle.executionLog),
+      };
+    },
+
+    async getEvaluationBundle(evaluationId) {
+      const bundle = evaluations.get(evaluationId);
+      if (!bundle) return null;
+      return {
+        evaluation: structuredClone(bundle.evaluation),
+        submittedFiles: structuredClone(bundle.submittedFiles),
+        stages: structuredClone(bundle.stages),
+        executionLog: structuredClone(bundle.executionLog),
+        evidence: structuredClone(bundle.evidence),
+        findings: structuredClone(bundle.findings),
+        hypotheses: structuredClone(bundle.hypotheses),
+        decision: structuredClone(bundle.evaluation.decision ?? null),
+        safetyChecks: structuredClone(bundle.evaluation.safetyChecks ?? []),
+        verification: structuredClone(bundle.evaluation.verification ?? null),
+        auditEvents: structuredClone(bundle.auditEvents),
+        trajectorySteps: structuredClone(bundle.trajectorySteps || []),
+      };
+    },
+
+    async listEvaluationSummaries() {
+      return [...evaluations.values()]
+        .sort((a, b) => Date.parse(b.evaluation.created_at) - Date.parse(a.evaluation.created_at))
+        .map((b) => ({
+          evaluation: {
+            ...structuredClone(b.evaluation),
+            file_count: b.submittedFiles.length,
+            finding_count: b.findings.length,
+          },
+          verification: structuredClone(b.evaluation.verification ?? null),
+        }));
     },
   };
 }
