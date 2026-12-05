@@ -115,30 +115,51 @@ export function createGitOpsSagaPlan({
 
 /**
  * Execute a Saga plan step-by-step and run `compensate()` in reverse order
- * for every completed step if any step fails.
+ * for every completed step if any step fails or if `shouldHaltBeforeStep` triggers.
  */
-export async function executeSagaStepByStep(plan, handlers = {}) {
+export async function executeSagaStepByStep(plan, handlers = {}, options = {}) {
   const completedSteps = [];
   const compensatedSteps = [];
   let causeRemovedAt = null;
   let symptomResolvedAt = null;
 
+  async function runCompensations() {
+    for (let i = completedSteps.length - 1; i >= 0; i -= 1) {
+      const done = completedSteps[i];
+      const compName = done.compensateName;
+      if (compName && compName !== "noop" && typeof handlers[compName] === "function") {
+        await handlers[compName](done);
+        compensatedSteps.push(compName);
+      }
+    }
+  }
+
   for (const step of plan.steps || []) {
+    if (typeof options.shouldHaltBeforeStep === "function") {
+      const haltSignal = await options.shouldHaltBeforeStep(step);
+      if (haltSignal) {
+        if (options.compensateOnHalt !== false) {
+          await runCompensations();
+        }
+        return {
+          status: "HALTED",
+          haltedAtStep: step.name,
+          reason: typeof haltSignal === "string" ? haltSignal : haltSignal.reason || "Kill switch active",
+          completedSteps: completedSteps.map((s) => s.name),
+          compensatedSteps,
+          causeRemovedAt,
+          symptomResolvedAt,
+        };
+      }
+    }
+
     const execFn = handlers[step.name];
     if (typeof execFn !== "function") {
       throw new Error(`Saga handler missing for step: ${step.name}`);
     }
     const res = await execFn(step);
     if (!res || res.ok === false) {
-      // Run compensations in reverse order
-      for (let i = completedSteps.length - 1; i >= 0; i -= 1) {
-        const done = completedSteps[i];
-        const compName = done.compensateName;
-        if (compName && compName !== "noop" && typeof handlers[compName] === "function") {
-          await handlers[compName](done);
-          compensatedSteps.push(compName);
-        }
-      }
+      await runCompensations();
       return {
         status: res?.metastable ? "CAUSE_REMOVED_SYMPTOM_PERSISTS" : "COMPENSATED",
         failedStep: step.name,

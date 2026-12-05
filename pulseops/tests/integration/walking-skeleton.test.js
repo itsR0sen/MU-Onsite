@@ -18,7 +18,6 @@ const TEST_DB_URL =
 
 async function cleanupEval(store, evalId) {
   if (!evalId || store.kind !== "postgres") return;
-  await store.pool.query(`DELETE FROM audit_events WHERE evaluation_id = $1`, [evalId]);
   await store.pool.query(`DELETE FROM evaluations WHERE id = $1`, [evalId]);
 }
 

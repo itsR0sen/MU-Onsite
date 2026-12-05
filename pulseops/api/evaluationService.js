@@ -8,9 +8,13 @@ import {
 } from "./serializers/evaluationSerializer.js";
 import { nowUtcIso } from "./serializers/timestamps.js";
 import { createApiError } from "./middleware/errorHandler.js";
+import { assertEvaluationTransition } from "../core/fsm.js";
+import { evaluateEvaluationSafetyChain } from "../core/safetyChain.js";
+
+const AUTHORIZING_ROLES = ["SRE", "Platform Engineer", "Service Owner"];
 
 /**
- * Backend Evaluation Application Service (Phase 2 Walking Skeleton).
+ * Backend Evaluation Application Service (Phase 3 Authority Hardened).
  * Persists all evaluation state in `store` (PostgreSQL or MemoryStore) and raw
  * uploaded evidence via `evidenceStorage`, returning frontend-compatible DTOs
  * strictly through `evaluationSerializer.js`.
@@ -20,6 +24,7 @@ export function createEvaluationService({
   evidenceStorage,
   clock,
   sloConfig,
+  agentConfig,
   dispatchMode = "inline",
   processOutboxTick = null,
 }) {
@@ -320,32 +325,81 @@ export function createEvaluationService({
       return serializeProgressSnapshot(progress);
     },
 
-    async submitApproval(id, { decision, rationale = "" } = {}, actor = "SRE") {
+    async submitApproval(
+      id,
+      { decision, rationale = "", beforeAuditHook = null } = {},
+      actor = "SRE"
+    ) {
       await assertStoreReachable();
+      if (!AUTHORIZING_ROLES.includes(actor)) {
+        throw createApiError(
+          403,
+          "FORBIDDEN_ROLE",
+          `Role "${actor}" is not authorized to approve or reject plans.`
+        );
+      }
+
       const bundle = await loadBundleOrThrow(id);
       const dec = bundle.decision;
       if (!dec) {
         throw createApiError(409, "NO_DECISION", "Evaluation has no actionable remediation plan.");
       }
-      const blocked = (bundle.safetyChecks || []).filter((c) => c.status === "blocked");
-      if (decision === "approved" && (blocked.length > 0 || !dec.actionable)) {
+
+      const currentDomainState = bundle.verification?.domain_state || "PROPOSED";
+      const targetDomainState =
+        decision === "approved"
+          ? "APPROVED"
+          : decision === "rejected"
+          ? "REJECTED"
+          : "ESCALATED";
+
+      assertEvaluationTransition(currentDomainState, targetDomainState, { actorKind: "human" });
+
+      const ksActive = await isKillSwitchActive();
+      const firstStep = dec.ladder?.[0] || {};
+      const chain = evaluateEvaluationSafetyChain({
+        action: {
+          action: firstStep.action || "open_revert_pr",
+          target: dec.target,
+          idempotencyClass: "idempotent",
+          reversible: dec.reversible !== false,
+          autonomy: firstStep.autonomy || dec.autonomy_level || "L1",
+          requiresApproval: true,
+        },
+        agentConfig,
+        sloConfig,
+        killSwitchActive: ksActive,
+        insufficientEvidence: !dec.actionable && (bundle.safetyChecks || []).some((c) => c.guard === "EvidenceSufficiencyGuard" && c.status === "blocked"),
+      });
+
+      const persistedBlocked = (bundle.safetyChecks || []).some((c) => c.status === "blocked");
+      if (decision === "approved" && ksActive) {
+        throw createApiError(
+          409,
+          "KILL_SWITCH_ACTIVE",
+          "Approval refused: Emergency Halt (L0) kill switch is active."
+        );
+      }
+      if (decision === "approved" && (persistedBlocked || !dec.actionable || !chain.actionable)) {
         throw createApiError(
           409,
           "SAFETY_CHAIN_BLOCKED",
-          dec.blocked_reason || "Approval refused by Safety Chain."
+          dec.blocked_reason || chain.blockedReason || "Approval refused by Safety Chain."
         );
       }
 
       const occurredAt = nowUtcIso(clock);
       const cleanRationale = rationale.trim() || `${decision} by ${actor}`;
+      const approvalObj = {
+        status: decision,
+        decided_by: actor,
+        decided_at: occurredAt,
+        rationale: cleanRationale,
+      };
       const updatedDecision = {
         ...dec,
-        approval: {
-          status: decision,
-          decided_by: actor,
-          decided_at: occurredAt,
-          rationale: cleanRationale,
-        },
+        autonomy_level: chain.autonomyLevel,
+        approval: approvalObj,
         ladder: (dec.ladder || []).map((step, idx) =>
           idx === 0 ? { ...step, status: decision === "approved" ? "approved" : decision } : step
         ),
@@ -353,37 +407,34 @@ export function createEvaluationService({
 
       const updatedVerification = {
         ...(bundle.verification || {}),
-        domain_state:
-          decision === "approved"
-            ? "APPROVED"
-            : decision === "rejected"
-            ? "REJECTED"
-            : "ESCALATED",
+        domain_state: targetDomainState,
         state: decision === "approved" ? "approved" : "proposed",
         summary:
           decision === "approved"
             ? `Approved by ${actor}; awaiting bounded execution (approval never executes actions automatically).`
             : `Plan ${decision} by ${actor}; execution remains locked.`,
+        can_close_incident: false,
       };
 
-      await store.updateEvaluation(id, {
+      await store.saveApprovalTx({
+        evaluationId: id,
+        decisionId: dec.id,
+        approval: approvalObj,
         decision: updatedDecision,
         verification: updatedVerification,
-        updated_at: occurredAt,
-      });
-
-      await store.appendEvaluationAuditEvent({
-        evaluationId: id,
-        entityId: id,
-        eventType:
-          decision === "approved"
-            ? "plan_approved"
-            : decision === "rejected"
-            ? "plan_rejected"
-            : "plan_escalated",
-        actor,
-        occurredAt,
-        payload: { decision, rationale: cleanRationale },
+        auditEvent: {
+          entity_id: id,
+          event_type:
+            decision === "approved"
+              ? "plan_approved"
+              : decision === "rejected"
+              ? "plan_rejected"
+              : "plan_escalated",
+          actor,
+          occurred_at: occurredAt,
+          payload: { decision, rationale: cleanRationale, autonomyLevel: chain.autonomyLevel },
+        },
+        beforeAuditHook,
       });
 
       const refreshed = await loadBundleOrThrow(id);
@@ -392,7 +443,16 @@ export function createEvaluationService({
 
     async executeAction(id, { step = 1, idempotencyKey } = {}, actor = "SRE") {
       await assertStoreReachable();
+      if (!AUTHORIZING_ROLES.includes(actor)) {
+        throw createApiError(
+          403,
+          "FORBIDDEN_ROLE",
+          `Role "${actor}" is not authorized to execute remediation actions.`
+        );
+      }
+
       const bundle = await loadBundleOrThrow(id);
+      // Kill switch Boundary 3: refuse immediately before executing any action/tool
       if (await isKillSwitchActive()) {
         throw createApiError(
           409,
@@ -401,20 +461,8 @@ export function createEvaluationService({
         );
       }
       const dec = bundle.decision;
-      const blocked = (bundle.safetyChecks || []).filter((c) => c.status === "blocked");
-      if (blocked.length > 0 || !dec?.actionable) {
-        throw createApiError(
-          409,
-          "SAFETY_CHAIN_BLOCKED",
-          dec?.blocked_reason || "Execution refused by Safety Chain."
-        );
-      }
-      if (dec.approval?.status !== "approved") {
-        throw createApiError(
-          409,
-          "APPROVAL_REQUIRED",
-          "Human approval is required before executing any remediation action."
-        );
+      if (!dec) {
+        throw createApiError(409, "NO_DECISION", "Evaluation has no remediation decision.");
       }
 
       const occurredAt = nowUtcIso(clock);
@@ -437,6 +485,27 @@ export function createEvaluationService({
           action: existingAction,
         });
       }
+
+      const blocked = (bundle.safetyChecks || []).filter((c) => c.status === "blocked");
+      if (blocked.length > 0 || !dec.actionable) {
+        throw createApiError(
+          409,
+          "SAFETY_CHAIN_BLOCKED",
+          dec.blocked_reason || "Execution refused by Safety Chain."
+        );
+      }
+      if (dec.approval?.status !== "approved") {
+        throw createApiError(
+          409,
+          "APPROVAL_REQUIRED",
+          "Human approval is required before executing any remediation action."
+        );
+      }
+
+      const currentDomainState = bundle.verification?.domain_state || "PROPOSED";
+      assertEvaluationTransition(currentDomainState, "EXECUTED", {
+        approvalStatus: dec.approval?.status,
+      });
 
       const ladderStep = (dec.ladder || []).find((s) => s.step === step) || dec.ladder?.[0];
       if (!ladderStep) {
@@ -476,14 +545,16 @@ export function createEvaluationService({
         verification: updatedVerification,
         updated_at: occurredAt,
       });
-
-      await store.appendEvaluationAuditEvent({
+      await store.saveVerificationTx({
         evaluationId: id,
-        entityId: id,
-        eventType: "action_executed",
-        actor,
-        occurredAt,
-        payload: { step: ladderStep.step, idempotencyKey },
+        verification: updatedVerification,
+        auditEvent: {
+          entity_id: id,
+          event_type: "action_executed",
+          actor,
+          occurred_at: occurredAt,
+          payload: { step: ladderStep.step, idempotencyKey },
+        },
       });
 
       const refreshed = await loadBundleOrThrow(id);
@@ -506,6 +577,9 @@ export function createEvaluationService({
         );
       }
 
+      const currentDomainState = bundle.verification?.domain_state || "EXECUTED";
+      assertEvaluationTransition(currentDomainState, "RECOVERY_NOT_VERIFIED");
+
       const occurredAt = nowUtcIso(clock);
       // `recovered: true` in request body is NEVER accepted alone as proof
       const updatedVerification = {
@@ -519,57 +593,64 @@ export function createEvaluationService({
           ? "Operator reported recovery, but fresh telemetry across the continuous hold window has not yet been independently verified."
           : note || "Recovery not verified; symptom persists.",
         can_close_incident: false,
+        updated_at: occurredAt,
       };
 
-      await store.updateEvaluation(id, {
-        verification: updatedVerification,
-        updated_at: occurredAt,
-      });
-
-      await store.appendEvaluationAuditEvent({
+      await store.saveVerificationTx({
         evaluationId: id,
-        entityId: id,
-        eventType: "verification_checked",
-        actor,
-        occurredAt,
-        payload: { operatorClaimedRecovered: Boolean(recovered), verified: false },
+        verification: updatedVerification,
+        auditEvent: {
+          entity_id: id,
+          event_type: "verification_checked",
+          actor,
+          occurred_at: occurredAt,
+          payload: { operatorClaimedRecovered: Boolean(recovered), verified: false },
+        },
       });
 
       const refreshed = await loadBundleOrThrow(id);
       return serializeEvaluationRun(refreshed);
     },
 
-    async closeEvaluation(id, { rationale = "" } = {}, actor = "SRE") {
+    async closeEvaluation(id, { rationale = "", actorKind = "human" } = {}, actor = "SRE") {
       await assertStoreReachable();
-      const bundle = await loadBundleOrThrow(id);
-      if (bundle.verification?.domain_state !== "RECOVERY_VERIFIED") {
+      if (!AUTHORIZING_ROLES.includes(actor)) {
         throw createApiError(
-          409,
-          "RECOVERY_NOT_VERIFIED",
-          "Cannot close evaluation before independent hold-window recovery is verified."
+          403,
+          "FORBIDDEN_ROLE",
+          `Role "${actor}" is not authorized to close an evaluation.`
         );
       }
+      const bundle = await loadBundleOrThrow(id);
+      const ver = bundle.verification || {};
+      assertEvaluationTransition(ver.domain_state || "PROPOSED", "CLOSED", {
+        actorKind,
+        independentlyObserved: Boolean(ver.independently_observed),
+        holdWindowSatisfied: Boolean(ver.hold_window_satisfied),
+        causeRemovedAt: ver.cause_removed_at,
+        symptomResolvedAt: ver.symptom_resolved_at,
+      });
+
       const occurredAt = nowUtcIso(clock);
       const updatedVerification = {
-        ...bundle.verification,
+        ...ver,
         domain_state: "CLOSED",
         closed_at: occurredAt,
         closed_by: actor,
         summary: `Closed by ${actor}: ${rationale || "Verified recovery confirmed."}`,
+        updated_at: occurredAt,
       };
 
-      await store.updateEvaluation(id, {
-        verification: updatedVerification,
-        updated_at: occurredAt,
-      });
-
-      await store.appendEvaluationAuditEvent({
+      await store.saveVerificationTx({
         evaluationId: id,
-        entityId: id,
-        eventType: "evaluation_closed",
-        actor,
-        occurredAt,
-        payload: { rationale },
+        verification: updatedVerification,
+        auditEvent: {
+          entity_id: id,
+          event_type: "evaluation_closed",
+          actor,
+          occurred_at: occurredAt,
+          payload: { rationale },
+        },
       });
 
       const refreshed = await loadBundleOrThrow(id);

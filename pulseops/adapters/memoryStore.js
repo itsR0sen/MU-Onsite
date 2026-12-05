@@ -440,6 +440,63 @@ export function createMemoryStore() {
       }
     },
 
+    async saveApprovalTx({
+      evaluationId,
+      approval,
+      decision,
+      safetyChecks = null,
+      verification,
+      auditEvent,
+      beforeAuditHook = null,
+    }) {
+      assertHealthy();
+      const bundle = evaluations.get(evaluationId);
+      if (!bundle) throw new Error(`Evaluation ${evaluationId} not found`);
+      const nextDecision = structuredClone(decision);
+      nextDecision.approval = structuredClone(approval);
+      const nextVerification = verification ? structuredClone(verification) : bundle.evaluation.verification;
+      const nextChecks = safetyChecks ? structuredClone(safetyChecks) : bundle.evaluation.safetyChecks;
+      if (typeof beforeAuditHook === "function") {
+        await beforeAuditHook(null);
+      }
+      bundle.evaluation.decision = nextDecision;
+      bundle.evaluation.verification = nextVerification;
+      bundle.evaluation.safetyChecks = nextChecks;
+      bundle.evaluation.updated_at = approval.decided_at || new Date().toISOString();
+      if (auditEvent) {
+        await this.appendEvaluationAuditEvent({
+          evaluationId,
+          entityId: auditEvent.entity_id || evaluationId,
+          eventType: auditEvent.event_type,
+          actor: auditEvent.actor,
+          occurredAt: auditEvent.occurred_at,
+          payload: auditEvent.payload || {},
+        });
+      }
+    },
+
+    async saveVerificationTx({ evaluationId, verification, auditEvent, beforeAuditHook = null }) {
+      assertHealthy();
+      const bundle = evaluations.get(evaluationId);
+      if (!bundle) throw new Error(`Evaluation ${evaluationId} not found`);
+      const nextVerification = structuredClone(verification);
+      if (typeof beforeAuditHook === "function") {
+        await beforeAuditHook(null);
+      }
+      bundle.evaluation.verification = nextVerification;
+      bundle.evaluation.updated_at = verification.closed_at || verification.updated_at || new Date().toISOString();
+      if (auditEvent) {
+        await this.appendEvaluationAuditEvent({
+          evaluationId,
+          entityId: auditEvent.entity_id || evaluationId,
+          eventType: auditEvent.event_type,
+          actor: auditEvent.actor,
+          occurredAt: auditEvent.occurred_at,
+          payload: auditEvent.payload || {},
+        });
+      }
+    },
+
     async getEvaluationProgressBundle(evaluationId) {
       const bundle = evaluations.get(evaluationId);
       if (!bundle) return null;

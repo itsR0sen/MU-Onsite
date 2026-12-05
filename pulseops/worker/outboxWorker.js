@@ -5,12 +5,20 @@ import { evaluateSli } from "../core/slo.js";
 import { classifyFailureMode, attributeIncident } from "../core/attribution.js";
 import { computeBlastRadius } from "../core/blastRadius.js";
 import { DEFAULT_DEPENDENCY_GRAPH } from "../core/config.js";
+import { evaluateEvaluationSafetyChain } from "../core/safetyChain.js";
 
 /**
  * Deterministic Phase 2 fixture-backed stage builder (replaced by §5A raw evidence
  * normalizer + deterministic pipeline in Phase 4).
  */
-function buildDeterministicFixtureOutputs({ evaluation, submittedFiles, sloConfig, now }) {
+function buildDeterministicFixtureOutputs({
+  evaluation,
+  submittedFiles,
+  sloConfig,
+  agentConfig,
+  killSwitchActive = false,
+  now,
+}) {
   const errataMode = evaluation.errata_policy_used === "use_original" ? "part1" : "corrected";
   const fixture = loadScenarioFixture("A", { readingMode: errataMode });
   const sli = evaluateSli(fixture.observations || [], sloConfig);
@@ -185,17 +193,39 @@ function buildDeterministicFixtureOutputs({ evaluation, submittedFiles, sloConfi
     tiers: sli.tiers || [],
   };
 
+  const safetyResult = evaluateEvaluationSafetyChain({
+    action: {
+      action: "open_revert_pr",
+      target: `${hypotheses[0].object_kind}/${hypotheses[0].object_name}`,
+      idempotencyClass: "idempotent",
+      reversible: true,
+      autonomy: "L1",
+      requiresApproval: true,
+    },
+    agentConfig,
+    sloConfig,
+    killSwitchActive,
+    principal: attribution.principal,
+    commitMessage: attribution.commitMessage,
+    isEmergency: attribution.isEmergency,
+    changeRecord: attribution.changeRecord,
+    controllers: fixture.context?.controllers,
+    syncWindows: fixture.context?.sync_windows,
+    changePath: attribution.changePath,
+    failureMode,
+  });
+
   const decision = {
     id: `${evalId}-DEC-01`,
     recommended_action: "Open field-level GitOps revert PR restoring maxConnections to 200",
     target: `${hypotheses[0].object_kind}/${hypotheses[0].object_name}`,
     reasoning: "Field-level GitOps revert restores upstream connection pool without controller drift.",
     expected_outcome: "Restore upstream pool capacity and clear 503 UO overflow.",
-    autonomy_level: "L1",
+    autonomy_level: safetyResult.autonomyLevel,
     reversible: true,
     idempotency_class: "git-pr-idempotent",
-    actionable: true,
-    blocked_reason: null,
+    actionable: safetyResult.actionable,
+    blocked_reason: safetyResult.blockedReason,
     approval: {
       status: "pending",
       decided_by: null,
@@ -213,9 +243,9 @@ function buildDeterministicFixtureOutputs({ evaluation, submittedFiles, sloConfi
         step: 1,
         action: "open_revert_pr",
         target: `${hypotheses[0].object_kind}/${hypotheses[0].object_name}`,
-        autonomy: "L1",
+        autonomy: safetyResult.autonomyLevel,
         reversible: true,
-        status: "awaiting_approval",
+        status: safetyResult.actionable ? "awaiting_approval" : "blocked",
       },
     ],
     rejected_alternatives: [
@@ -226,16 +256,10 @@ function buildDeterministicFixtureOutputs({ evaluation, submittedFiles, sloConfi
     ],
   };
 
-  const safetyChecks = [
-    {
-      id: `${evalId}-SAF-01`,
-      guard: "ApprovalGateGuard",
-      status: "approval_required",
-      category: "Approval Gate",
-      reason: "L1 autonomy requires explicit human approval before execution.",
-      policy_ref: "autonomy.level = L1",
-    },
-  ];
+  const safetyChecks = safetyResult.checks.map((c, idx) => ({
+    ...c,
+    id: `${evalId}-SAF-${String(idx + 1).padStart(2, "0")}`,
+  }));
 
   const verification = {
     domain_state: "PROPOSED",
@@ -285,7 +309,7 @@ function buildDeterministicFixtureOutputs({ evaluation, submittedFiles, sloConfi
  * server/worker restarts mid-run resume cleanly without duplicating completed work.
  */
 export async function runOutboxWorkerTick(container, options = {}) {
-  const { store, clock, sloConfig } = container;
+  const { store, clock, sloConfig, agentConfig } = container;
   if (typeof store.claimNextEvaluationJob !== "function") {
     return { processed: false, reason: "unsupported_store" };
   }
@@ -307,11 +331,52 @@ export async function runOutboxWorkerTick(container, options = {}) {
       return { processed: false, error: `Evaluation ${evalId} not found` };
     }
 
+    const ksState = await store.getPlatformState("kill_switch", { enabled: false });
+    const killSwitchActive = Boolean(ksState?.enabled);
+
     const stageMap = new Map(bundle.stages.map((s) => [s.stage_id, s]));
+    const anyDone = bundle.stages.some((s) => s.status === "done");
+    // Kill switch Boundary 1: halt queued evaluation before Stage 1 begins
+    if (killSwitchActive && !anyDone && !options.allowUnderKillSwitch) {
+      const haltedAt = nowUtcIso(clock);
+      await store.updateEvaluationStage(evalId, "collect", {
+        status: "failed",
+        detail: "Halted at Boundary 1: Emergency Halt (L0) kill switch active.",
+        started_at: haltedAt,
+        finished_at: haltedAt,
+        duration_ms: 0,
+      });
+      await store.appendExecutionLog({
+        id: `${evalId}-log-ks-halt`,
+        evaluation_id: evalId,
+        stage_id: "collect",
+        level: "error",
+        message: "Evaluation halted before execution because Kill Switch (L0) is active.",
+        timestamp: haltedAt,
+      });
+      await store.updateEvaluation(evalId, {
+        status: "halted",
+        completed_at: haltedAt,
+        updated_at: haltedAt,
+      });
+      await store.appendEvaluationAuditEvent({
+        evaluationId: evalId,
+        entityId: evalId,
+        eventType: "evaluation_halted_by_kill_switch",
+        actor: "worker",
+        occurredAt: haltedAt,
+        payload: { boundary: 1 },
+      });
+      await store.completeEvaluationJob(job.id, haltedAt);
+      return { processed: true, halted: true, reason: "KILL_SWITCH_ACTIVE", jobId: job.id, evaluationId: evalId };
+    }
+
     const outputs = buildDeterministicFixtureOutputs({
       evaluation: bundle.evaluation,
       submittedFiles: bundle.submittedFiles,
       sloConfig,
+      agentConfig,
+      killSwitchActive,
       now: nowUtcIso(clock),
     });
 
@@ -365,11 +430,50 @@ export async function runOutboxWorkerTick(container, options = {}) {
           },
         });
       } else if (def.id === "decide") {
+        // Kill switch Boundary 2: re-check persistent kill switch before generating actionable plan
+        const liveKs = await store.getPlatformState("kill_switch", { enabled: false });
+        let finalDecision = outputs.evaluationPatch.decision;
+        let finalChecks = outputs.evaluationPatch.safetyChecks;
+        let finalVerification = outputs.evaluationPatch.verification;
+        if (liveKs?.enabled && finalDecision?.actionable) {
+          const ksSafety = evaluateEvaluationSafetyChain({
+            action: {
+              action: finalDecision.ladder?.[0]?.action || "open_revert_pr",
+              target: finalDecision.target,
+              idempotencyClass: "idempotent",
+              reversible: finalDecision.reversible !== false,
+              autonomy: "L1",
+              requiresApproval: true,
+            },
+            agentConfig,
+            sloConfig,
+            killSwitchActive: true,
+          });
+          finalDecision = {
+            ...finalDecision,
+            autonomy_level: "L0",
+            actionable: false,
+            blocked_reason: ksSafety.blockedReason,
+            ladder: (finalDecision.ladder || []).map((s) => ({
+              ...s,
+              autonomy: "L0",
+              status: "blocked",
+            })),
+          };
+          finalChecks = ksSafety.checks.map((c, i) => ({
+            ...c,
+            id: `${evalId}-SAF-${String(i + 1).padStart(2, "0")}`,
+          }));
+          finalVerification = {
+            ...finalVerification,
+            summary: "Kill Switch (L0) active during plan generation; actionable remediation disabled.",
+          };
+        }
         await store.saveStageOutputs(evalId, {
           evaluationPatch: {
-            decision: outputs.evaluationPatch.decision,
-            safetyChecks: outputs.evaluationPatch.safetyChecks,
-            verification: outputs.evaluationPatch.verification,
+            decision: finalDecision,
+            safetyChecks: finalChecks,
+            verification: finalVerification,
             updated_at: nowUtcIso(clock),
           },
         });

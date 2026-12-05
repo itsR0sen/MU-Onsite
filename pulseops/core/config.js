@@ -55,6 +55,9 @@ export const DEFAULT_SLO_CONFIG = Object.freeze({
       { name: "argocd", path: "infra/mesh", self_heal: true },
     ],
   },
+  errataPolicy: "apply_errata",
+  holdWindowSeconds: 600,
+  requireHumanClosure: true,
   timezone: {
     store: "UTC",
     display: "+06:00",
@@ -166,6 +169,9 @@ export function normalizeSloConfig(rawConfig = {}) {
     exclusions,
     burnRateLadder,
     safety,
+    errataPolicy: rawConfig.errataPolicy === "use_original" ? "use_original" : DEFAULT_SLO_CONFIG.errataPolicy,
+    holdWindowSeconds: Number(rawConfig.holdWindowSeconds ?? DEFAULT_SLO_CONFIG.holdWindowSeconds),
+    requireHumanClosure: rawConfig.requireHumanClosure !== false,
     timezone: {
       store: "UTC",
       display: rawConfig.timezone?.display || "+06:00",

@@ -544,6 +544,305 @@ export function createPgEvaluationRepository({ pool, withTx }) {
               evaluationId,
             ]
           );
+
+          const nowTs = evaluationPatch.updated_at || new Date().toISOString();
+          if (evaluationPatch.decision) {
+            const d = evaluationPatch.decision;
+            await client.query(
+              `INSERT INTO decisions (
+                 id, evaluation_id, recommended_action, target, reasoning, expected_outcome,
+                 autonomy_level, reversible, idempotency_class, actionable, blocked_reason,
+                 blast_radius, ladder, rejected_alternatives, created_at, updated_at
+               ) VALUES (
+                 $1, $2, $3, $4, $5, $6,
+                 $7, $8, $9, $10, $11,
+                 $12::jsonb, $13::jsonb, $14::jsonb, $15, $16
+               )
+               ON CONFLICT (evaluation_id) DO UPDATE SET
+                 recommended_action = EXCLUDED.recommended_action,
+                 target = EXCLUDED.target,
+                 reasoning = EXCLUDED.reasoning,
+                 expected_outcome = EXCLUDED.expected_outcome,
+                 autonomy_level = EXCLUDED.autonomy_level,
+                 reversible = EXCLUDED.reversible,
+                 idempotency_class = EXCLUDED.idempotency_class,
+                 actionable = EXCLUDED.actionable,
+                 blocked_reason = EXCLUDED.blocked_reason,
+                 blast_radius = EXCLUDED.blast_radius,
+                 ladder = EXCLUDED.ladder,
+                 rejected_alternatives = EXCLUDED.rejected_alternatives,
+                 updated_at = EXCLUDED.updated_at`,
+              [
+                d.id,
+                evaluationId,
+                d.recommended_action,
+                d.target,
+                d.reasoning || "",
+                d.expected_outcome || "",
+                d.autonomy_level || "L1",
+                Boolean(d.reversible),
+                d.idempotency_class || "git-pr-idempotent",
+                Boolean(d.actionable),
+                d.blocked_reason ?? null,
+                JSON.stringify(d.blast_radius || {}),
+                JSON.stringify(d.ladder || []),
+                JSON.stringify(d.rejected_alternatives || []),
+                nowTs,
+                nowTs,
+              ]
+            );
+          }
+
+          if (Array.isArray(evaluationPatch.safetyChecks)) {
+            await client.query(`DELETE FROM safety_checks WHERE evaluation_id = $1`, [evaluationId]);
+            for (const sc of evaluationPatch.safetyChecks) {
+              await client.query(
+                `INSERT INTO safety_checks (id, evaluation_id, guard, status, category, reason, policy_ref, created_at)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+                [
+                  sc.id,
+                  evaluationId,
+                  sc.guard,
+                  sc.status,
+                  sc.category,
+                  sc.reason,
+                  sc.policy_ref ?? null,
+                  nowTs,
+                ]
+              );
+            }
+          }
+
+          if (evaluationPatch.verification) {
+            const v = evaluationPatch.verification;
+            await client.query(
+              `INSERT INTO verifications (
+                 evaluation_id, domain_state, state, summary, cause_removed_at, symptom_resolved_at,
+                 hold_window_label, can_close_incident, prerequisites, operator_reported_recovery,
+                 independently_observed, hold_window_satisfied, closed_at, closed_by, updated_at
+               ) VALUES (
+                 $1, $2, $3, $4, $5, $6,
+                 $7, $8, $9::jsonb, $10,
+                 $11, $12, $13, $14, $15
+               )
+               ON CONFLICT (evaluation_id) DO UPDATE SET
+                 domain_state = EXCLUDED.domain_state,
+                 state = EXCLUDED.state,
+                 summary = EXCLUDED.summary,
+                 cause_removed_at = EXCLUDED.cause_removed_at,
+                 symptom_resolved_at = EXCLUDED.symptom_resolved_at,
+                 hold_window_label = EXCLUDED.hold_window_label,
+                 can_close_incident = EXCLUDED.can_close_incident,
+                 prerequisites = EXCLUDED.prerequisites,
+                 operator_reported_recovery = EXCLUDED.operator_reported_recovery,
+                 independently_observed = EXCLUDED.independently_observed,
+                 hold_window_satisfied = EXCLUDED.hold_window_satisfied,
+                 closed_at = EXCLUDED.closed_at,
+                 closed_by = EXCLUDED.closed_by,
+                 updated_at = EXCLUDED.updated_at`,
+              [
+                evaluationId,
+                v.domain_state || "PROPOSED",
+                v.state || "proposed",
+                v.summary || "",
+                v.cause_removed_at ?? null,
+                v.symptom_resolved_at ?? null,
+                v.hold_window_label || "10m continuous hold required",
+                Boolean(v.can_close_incident),
+                JSON.stringify(v.prerequisites || []),
+                Boolean(v.operator_reported_recovery),
+                Boolean(v.independently_observed),
+                Boolean(v.hold_window_satisfied),
+                v.closed_at ?? null,
+                v.closed_by ?? null,
+                nowTs,
+              ]
+            );
+          }
+        }
+      });
+    },
+
+    async saveApprovalTx({
+      evaluationId,
+      decisionId,
+      approval,
+      decision,
+      safetyChecks = null,
+      verification,
+      auditEvent,
+      beforeAuditHook = null,
+    }) {
+      return withTx(async (client) => {
+        const nowTs = approval.decided_at || new Date().toISOString();
+        await client.query(
+          `INSERT INTO approvals (evaluation_id, decision_id, status, decided_by, rationale, decided_at)
+           VALUES ($1, $2, $3, $4, $5, $6)`,
+          [
+            evaluationId,
+            decisionId,
+            approval.status,
+            approval.decided_by,
+            approval.rationale || "",
+            nowTs,
+          ]
+        );
+
+        await client.query(
+          `UPDATE decisions
+           SET autonomy_level = $1,
+               actionable = $2,
+               blocked_reason = $3,
+               ladder = $4::jsonb,
+               updated_at = $5
+           WHERE evaluation_id = $6`,
+          [
+            decision.autonomy_level,
+            Boolean(decision.actionable),
+            decision.blocked_reason ?? null,
+            JSON.stringify(decision.ladder || []),
+            nowTs,
+            evaluationId,
+          ]
+        );
+
+        if (Array.isArray(safetyChecks)) {
+          await client.query(`DELETE FROM safety_checks WHERE evaluation_id = $1`, [evaluationId]);
+          for (const sc of safetyChecks) {
+            await client.query(
+              `INSERT INTO safety_checks (id, evaluation_id, guard, status, category, reason, policy_ref, created_at)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+              [sc.id, evaluationId, sc.guard, sc.status, sc.category, sc.reason, sc.policy_ref ?? null, nowTs]
+            );
+          }
+        }
+
+        if (verification) {
+          await client.query(
+            `UPDATE verifications
+             SET domain_state = $1,
+                 state = $2,
+                 summary = $3,
+                 can_close_incident = $4,
+                 prerequisites = $5::jsonb,
+                 updated_at = $6
+             WHERE evaluation_id = $7`,
+            [
+              verification.domain_state,
+              verification.state,
+              verification.summary,
+              Boolean(verification.can_close_incident),
+              JSON.stringify(verification.prerequisites || []),
+              nowTs,
+              evaluationId,
+            ]
+          );
+        }
+
+        await client.query(
+          `UPDATE evaluations
+           SET decision_json = $1::jsonb,
+               safety_checks_json = COALESCE($2::jsonb, safety_checks_json),
+               verification_json = $3::jsonb,
+               updated_at = $4
+           WHERE id = $5`,
+          [
+            JSON.stringify(decision),
+            safetyChecks ? JSON.stringify(safetyChecks) : null,
+            JSON.stringify(verification),
+            nowTs,
+            evaluationId,
+          ]
+        );
+
+        if (typeof beforeAuditHook === "function") {
+          await beforeAuditHook(client);
+        }
+
+        await client.query(
+          `INSERT INTO audit_events (evaluation_id, entity_id, event_type, actor, occurred_at, payload)
+           VALUES ($1, $2, $3, $4, $5, $6::jsonb)`,
+          [
+            evaluationId,
+            auditEvent.entity_id || evaluationId,
+            auditEvent.event_type,
+            auditEvent.actor,
+            auditEvent.occurred_at || nowTs,
+            JSON.stringify(auditEvent.payload || {}),
+          ]
+        );
+      });
+    },
+
+    async saveVerificationTx({ evaluationId, verification, auditEvent, beforeAuditHook = null }) {
+      return withTx(async (client) => {
+        const nowTs = verification.closed_at || verification.updated_at || new Date().toISOString();
+        await client.query(
+          `INSERT INTO verifications (
+             evaluation_id, domain_state, state, summary, cause_removed_at, symptom_resolved_at,
+             hold_window_label, can_close_incident, prerequisites, operator_reported_recovery,
+             independently_observed, hold_window_satisfied, closed_at, closed_by, updated_at
+           ) VALUES (
+             $1, $2, $3, $4, $5, $6,
+             $7, $8, $9::jsonb, $10,
+             $11, $12, $13, $14, $15
+           )
+           ON CONFLICT (evaluation_id) DO UPDATE SET
+             domain_state = EXCLUDED.domain_state,
+             state = EXCLUDED.state,
+             summary = EXCLUDED.summary,
+             cause_removed_at = EXCLUDED.cause_removed_at,
+             symptom_resolved_at = EXCLUDED.symptom_resolved_at,
+             hold_window_label = EXCLUDED.hold_window_label,
+             can_close_incident = EXCLUDED.can_close_incident,
+             prerequisites = EXCLUDED.prerequisites,
+             operator_reported_recovery = EXCLUDED.operator_reported_recovery,
+             independently_observed = EXCLUDED.independently_observed,
+             hold_window_satisfied = EXCLUDED.hold_window_satisfied,
+             closed_at = EXCLUDED.closed_at,
+             closed_by = EXCLUDED.closed_by,
+             updated_at = EXCLUDED.updated_at`,
+          [
+            evaluationId,
+            verification.domain_state,
+            verification.state,
+            verification.summary,
+            verification.cause_removed_at ?? null,
+            verification.symptom_resolved_at ?? null,
+            verification.hold_window_label || "10m continuous hold required",
+            Boolean(verification.can_close_incident),
+            JSON.stringify(verification.prerequisites || []),
+            Boolean(verification.operator_reported_recovery),
+            Boolean(verification.independently_observed),
+            Boolean(verification.hold_window_satisfied),
+            verification.closed_at ?? null,
+            verification.closed_by ?? null,
+            nowTs,
+          ]
+        );
+
+        await client.query(
+          `UPDATE evaluations SET verification_json = $1::jsonb, updated_at = $2 WHERE id = $3`,
+          [JSON.stringify(verification), nowTs, evaluationId]
+        );
+
+        if (typeof beforeAuditHook === "function") {
+          await beforeAuditHook(client);
+        }
+
+        if (auditEvent) {
+          await client.query(
+            `INSERT INTO audit_events (evaluation_id, entity_id, event_type, actor, occurred_at, payload)
+             VALUES ($1, $2, $3, $4, $5, $6::jsonb)`,
+            [
+              evaluationId,
+              auditEvent.entity_id || evaluationId,
+              auditEvent.event_type,
+              auditEvent.actor,
+              auditEvent.occurred_at || nowTs,
+              JSON.stringify(auditEvent.payload || {}),
+            ]
+          );
         }
       });
     },
@@ -571,7 +870,19 @@ export function createPgEvaluationRepository({ pool, withTx }) {
       if (evalRes.rows.length === 0) return null;
       const evaluation = mapEvalRow(evalRes.rows[0]);
 
-      const [filesRes, stagesRes, logsRes, evRes, findRes, hypRes, auditRes] = await Promise.all([
+      const [
+        filesRes,
+        stagesRes,
+        logsRes,
+        evRes,
+        findRes,
+        hypRes,
+        auditRes,
+        decRes,
+        safRes,
+        appRes,
+        verRes,
+      ] = await Promise.all([
         pool.query(`SELECT * FROM submitted_files WHERE evaluation_id = $1 ORDER BY created_at ASC, id ASC`, [evaluationId]),
         pool.query(`SELECT * FROM evaluation_stages WHERE evaluation_id = $1 ORDER BY stage_index ASC`, [evaluationId]),
         pool.query(`SELECT * FROM execution_logs WHERE evaluation_id = $1 ORDER BY created_at ASC, id ASC`, [evaluationId]),
@@ -579,7 +890,78 @@ export function createPgEvaluationRepository({ pool, withTx }) {
         pool.query(`SELECT * FROM findings WHERE evaluation_id = $1 ORDER BY created_at ASC, id ASC`, [evaluationId]),
         pool.query(`SELECT * FROM hypotheses WHERE evaluation_id = $1 ORDER BY rank ASC, id ASC`, [evaluationId]),
         pool.query(`SELECT * FROM audit_events WHERE evaluation_id = $1 ORDER BY seq ASC`, [evaluationId]),
+        pool.query(`SELECT * FROM decisions WHERE evaluation_id = $1 LIMIT 1`, [evaluationId]).catch(() => ({ rows: [] })),
+        pool.query(`SELECT * FROM safety_checks WHERE evaluation_id = $1 ORDER BY id ASC`, [evaluationId]).catch(() => ({ rows: [] })),
+        pool.query(`SELECT * FROM approvals WHERE evaluation_id = $1 ORDER BY decided_at DESC, id DESC LIMIT 1`, [evaluationId]).catch(() => ({ rows: [] })),
+        pool.query(`SELECT * FROM verifications WHERE evaluation_id = $1 LIMIT 1`, [evaluationId]).catch(() => ({ rows: [] })),
       ]);
+
+      const decRow = decRes.rows[0];
+      const appRow = appRes.rows[0];
+      const verRow = verRes.rows[0];
+
+      const mergedDecision = decRow
+        ? {
+            ...(evaluation.decision || {}),
+            id: decRow.id,
+            recommended_action: decRow.recommended_action,
+            target: decRow.target,
+            reasoning: decRow.reasoning,
+            expected_outcome: decRow.expected_outcome,
+            autonomy_level: decRow.autonomy_level,
+            reversible: decRow.reversible,
+            idempotency_class: decRow.idempotency_class,
+            actionable: decRow.actionable,
+            blocked_reason: decRow.blocked_reason,
+            blast_radius: decRow.blast_radius,
+            ladder: decRow.ladder,
+            rejected_alternatives: decRow.rejected_alternatives,
+            approval: appRow
+              ? {
+                  status: appRow.status,
+                  decided_by: appRow.decided_by,
+                  decided_at: new Date(appRow.decided_at).toISOString(),
+                  rationale: appRow.rationale,
+                }
+              : (evaluation.decision?.approval || {
+                  status: "pending",
+                  decided_by: null,
+                  decided_at: null,
+                  rationale: null,
+                }),
+            executedActions: evaluation.decision?.executedActions || [],
+          }
+        : evaluation.decision;
+
+      const mergedSafetyChecks =
+        safRes.rows.length > 0
+          ? safRes.rows.map((r) => ({
+              id: r.id,
+              guard: r.guard,
+              status: r.status,
+              category: r.category,
+              reason: r.reason,
+              policy_ref: r.policy_ref,
+            }))
+          : evaluation.safetyChecks;
+
+      const mergedVerification = verRow
+        ? {
+            domain_state: verRow.domain_state,
+            state: verRow.state,
+            summary: verRow.summary,
+            cause_removed_at: verRow.cause_removed_at ? new Date(verRow.cause_removed_at).toISOString() : null,
+            symptom_resolved_at: verRow.symptom_resolved_at ? new Date(verRow.symptom_resolved_at).toISOString() : null,
+            hold_window_label: verRow.hold_window_label,
+            can_close_incident: Boolean(verRow.can_close_incident),
+            prerequisites: verRow.prerequisites || [],
+            operator_reported_recovery: Boolean(verRow.operator_reported_recovery),
+            independently_observed: Boolean(verRow.independently_observed),
+            hold_window_satisfied: Boolean(verRow.hold_window_satisfied),
+            closed_at: verRow.closed_at ? new Date(verRow.closed_at).toISOString() : null,
+            closed_by: verRow.closed_by || null,
+          }
+        : evaluation.verification;
 
       return {
         evaluation,
@@ -632,9 +1014,9 @@ export function createPgEvaluationRepository({ pool, withTx }) {
           unknowns: r.unknowns || [],
           ruled_out_reason: r.ruled_out_reason,
         })),
-        decision: evaluation.decision,
-        safetyChecks: evaluation.safetyChecks,
-        verification: evaluation.verification,
+        decision: mergedDecision,
+        safetyChecks: mergedSafetyChecks,
+        verification: mergedVerification,
         auditEvents: auditRes.rows.map((r, idx) => ({
           seq: idx + 1,
           global_seq: Number(r.seq),

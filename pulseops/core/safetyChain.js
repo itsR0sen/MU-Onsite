@@ -386,3 +386,131 @@ export function buildRecoveryLadder({ attribution, failureMode, context = {} }) 
   return ladder;
 }
 
+/**
+ * Compute authoritative evaluation Safety Chain checks and policy autonomy level.
+ * Policy autonomy is NEVER derived from LLM output; kill switch forces L0.
+ */
+export function evaluateEvaluationSafetyChain({
+  action = {
+    action: "open_revert_pr",
+    target: "DestinationRule/ledger-service",
+    idempotencyClass: "idempotent",
+    reversible: true,
+    autonomy: "L1",
+    requiresApproval: true,
+  },
+  agentConfig = DEFAULT_AGENT_CONFIG,
+  sloConfig = DEFAULT_SLO_CONFIG,
+  killSwitchActive = false,
+  principal = null,
+  commitMessage = "",
+  isEmergency = false,
+  changeRecord = null,
+  controllers = null,
+  syncWindows = [],
+  changePath = "infra/mesh",
+  failureMode = null,
+  approval = null,
+  insufficientEvidence = false,
+} = {}) {
+  const policyDefault = agentConfig?.autonomy?.default || DEFAULT_AGENT_CONFIG.autonomy.default || "L1";
+  const actionAutonomy =
+    agentConfig?.autonomy?.perAction?.[action.action] || action.autonomy || policyDefault;
+  const effectiveAutonomy = killSwitchActive ? "L0" : (policyDefault === "L0" ? "L0" : actionAutonomy);
+
+  const ctx = {
+    humanChangeHoldMinutes: sloConfig?.safety?.humanChangeHoldMinutes ?? 30,
+    emergencyPattern: sloConfig?.safety?.emergencyPattern ?? "^EMERGENCY-",
+    controllers: controllers ?? sloConfig?.safety?.selfHealControllers ?? [],
+    syncWindows,
+    changePath,
+    principal,
+    commitMessage,
+    isEmergency,
+    changeRecord,
+    failureMode,
+    killSwitch: Boolean(killSwitchActive),
+    autonomyLevel: effectiveAutonomy,
+    approval: approval
+      ? { decision: approval.status, actor: approval.decided_by || approval.decidedBy }
+      : null,
+  };
+
+  const recency = humanRecencyGuard(action, ctx);
+  const emergency = emergencyPatternGuard(action, ctx);
+  const selfHeal = selfHealOwnershipGuard(action, ctx);
+  const idem = idempotencyGuard(action);
+  const blast = blastRadiusGuard(action, ctx);
+  const autonomy = autonomyLevelGuard(action, ctx);
+  const priorHeld =
+    !recency.passed || !emergency.passed || !selfHeal.passed || !idem.passed || !blast.passed;
+  const approvalVerdict = approvalGuard(action, { ...ctx, priorGuardsHeld: priorHeld });
+
+  const checks = [];
+  if (killSwitchActive) {
+    checks.push({
+      id: "SAF-00",
+      guard: "KillSwitchGuard",
+      status: "blocked",
+      category: "Autonomy Limit",
+      reason: "Emergency Halt (L0) kill switch is active; all remediation actions are blocked.",
+      policy_ref: "agent.autonomy.killSwitch = true",
+    });
+  }
+
+  if (insufficientEvidence) {
+    checks.push({
+      id: "SAF-EVD",
+      guard: "EvidenceSufficiencyGuard",
+      status: "blocked",
+      category: "Policy Check",
+      reason: "Insufficient or inconclusive evidence; automated action refused (NEEDS_REVIEW).",
+      policy_ref: "policy.requireEvidenceAttribution = true",
+    });
+  }
+
+  const rawGuards = [
+    { verdict: recency, category: "Policy Check", policyRef: `slo.humanChangeHoldMinutes = ${ctx.humanChangeHoldMinutes}` },
+    { verdict: emergency, category: "Policy Check", policyRef: `slo.emergencyPattern = ${ctx.emergencyPattern}` },
+    { verdict: selfHeal, category: "Policy Check", policyRef: "slo.safety.selfHealControllers" },
+    { verdict: idem, category: "Policy Check", policyRef: `action.idempotencyClass = ${action.idempotencyClass}` },
+    { verdict: blast, category: "Policy Check", policyRef: "policy.blastRadiusAllowlist" },
+    { verdict: autonomy, category: "Autonomy Limit", policyRef: `autonomy.level = ${effectiveAutonomy}` },
+    { verdict: approvalVerdict, category: "Approval Gate", policyRef: `autonomy.approval = ${effectiveAutonomy}` },
+  ];
+
+  rawGuards.forEach((item, idx) => {
+    const v = item.verdict;
+    let status = "passed";
+    if (!v.passed) {
+      status =
+        v.code === "APPROVAL_REQUIRED" && !killSwitchActive && effectiveAutonomy !== "L0"
+          ? "approval_required"
+          : "blocked";
+    }
+    checks.push({
+      id: `SAF-${String(idx + 1).padStart(2, "0")}`,
+      guard: v.guard,
+      status,
+      category: status === "blocked" ? "Blocked Action" : item.category,
+      reason: v.reason,
+      policy_ref: item.policyRef,
+    });
+  });
+
+  const hardBlocked = checks.filter((c) => c.status === "blocked");
+  const actionable = hardBlocked.length === 0 && !killSwitchActive && !insufficientEvidence;
+  const allowedForExecution =
+    actionable && (approval?.status === "approved" || (!action.requiresApproval && effectiveAutonomy === "L3"));
+  const blockedReason = hardBlocked.length > 0 ? hardBlocked.map((c) => c.reason).join(" ") : null;
+
+  return {
+    autonomyLevel: effectiveAutonomy,
+    actionable,
+    allowedForExecution,
+    blockedReason,
+    blockingGuard: hardBlocked[0]?.guard || null,
+    checks,
+  };
+}
+

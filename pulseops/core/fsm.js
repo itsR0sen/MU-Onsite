@@ -113,3 +113,145 @@ export function assertTransition(from, to, ctx = {}) {
   }
   return true;
 }
+
+// Canonical evaluation authority lifecycle states (Sprint 2 Phase 3)
+export const EVALUATION_AUTHORITY_STATES = Object.freeze([
+  "PROPOSED",
+  "APPROVED",
+  "REJECTED",
+  "ESCALATED",
+  "EXECUTED",
+  "VERIFYING",
+  "RECOVERY_VERIFIED",
+  "RECOVERY_NOT_VERIFIED",
+  "HUMAN_CLOSURE",
+  "CLOSED",
+]);
+
+export const EVALUATION_TRANSITIONS = Object.freeze({
+  PROPOSED: ["APPROVED", "REJECTED", "ESCALATED"],
+  APPROVED: ["EXECUTED", "REJECTED", "ESCALATED"],
+  REJECTED: ["PROPOSED", "ESCALATED"],
+  ESCALATED: ["PROPOSED", "APPROVED"],
+  EXECUTED: ["VERIFYING", "RECOVERY_NOT_VERIFIED", "ESCALATED"],
+  VERIFYING: ["RECOVERY_VERIFIED", "RECOVERY_NOT_VERIFIED", "ESCALATED"],
+  RECOVERY_NOT_VERIFIED: ["VERIFYING", "EXECUTED", "ESCALATED", "PROPOSED"],
+  RECOVERY_VERIFIED: ["HUMAN_CLOSURE", "CLOSED", "RECOVERY_NOT_VERIFIED"],
+  HUMAN_CLOSURE: ["CLOSED"],
+  CLOSED: [],
+});
+
+/**
+ * Validate evaluation authority FSM transition.
+ */
+export function validateEvaluationTransition(from, to, ctx = {}) {
+  if (!EVALUATION_AUTHORITY_STATES.includes(from)) {
+    return {
+      valid: false,
+      status: 409,
+      code: "INVALID_STATE_TRANSITION",
+      message: `Unknown evaluation authority state '${from}'.`,
+      detail: `Valid states: ${EVALUATION_AUTHORITY_STATES.join(", ")}.`,
+    };
+  }
+  if (!EVALUATION_AUTHORITY_STATES.includes(to)) {
+    return {
+      valid: false,
+      status: 409,
+      code: "INVALID_STATE_TRANSITION",
+      message: `Unknown target evaluation authority state '${to}'.`,
+      detail: `Valid states: ${EVALUATION_AUTHORITY_STATES.join(", ")}.`,
+    };
+  }
+
+  if (to === "EXECUTED") {
+    if (ctx.approvalStatus && ctx.approvalStatus !== "approved") {
+      return {
+        valid: false,
+        status: 409,
+        code: "APPROVAL_REQUIRED",
+        message: "Human approval is required before executing any remediation action.",
+        detail: `Current approval status is '${ctx.approvalStatus}'.`,
+      };
+    }
+    if (!["APPROVED", "RECOVERY_NOT_VERIFIED"].includes(from)) {
+      return {
+        valid: false,
+        status: 409,
+        code: from === "PROPOSED" || from === "REJECTED" ? "APPROVAL_REQUIRED" : "INVALID_STATE_TRANSITION",
+        message:
+          from === "PROPOSED" || from === "REJECTED"
+            ? "Human approval is required before transitioning to EXECUTED."
+            : `Cannot execute remediation from state '${from}'.`,
+        detail: `Current state is '${from}'.`,
+      };
+    }
+  }
+
+  if (to === "HUMAN_CLOSURE" || to === "CLOSED") {
+    if (ctx.actorKind === "agent") {
+      return {
+        valid: false,
+        status: 403,
+        code: "FORBIDDEN_AGENT_CLOSURE",
+        message: "Only a human operator may close an evaluation.",
+        detail: "Autonomous agents cannot transition an evaluation to CLOSED.",
+      };
+    }
+    if (to === "HUMAN_CLOSURE" && from !== "RECOVERY_VERIFIED") {
+      return {
+        valid: false,
+        status: 409,
+        code: "RECOVERY_NOT_VERIFIED",
+        message: `Cannot enter HUMAN_CLOSURE from '${from}'.`,
+        detail: "Independent hold-window recovery verification is required before closure.",
+      };
+    }
+    if (to === "CLOSED" && !["RECOVERY_VERIFIED", "HUMAN_CLOSURE"].includes(from)) {
+      return {
+        valid: false,
+        status: 409,
+        code: "RECOVERY_NOT_VERIFIED",
+        message: `Cannot close evaluation from '${from}'.`,
+        detail: "Evaluation must reach RECOVERY_VERIFIED before human closure.",
+      };
+    }
+    if (ctx.independentlyObserved !== true || ctx.holdWindowSatisfied !== true || !ctx.causeRemovedAt || !ctx.symptomResolvedAt) {
+      return {
+        valid: false,
+        status: 409,
+        code: "RECOVERY_NOT_VERIFIED",
+        message: "Cannot close evaluation before independent hold-window recovery is verified.",
+        detail: "Fresh post-remediation telemetry across the hold window is required.",
+      };
+    }
+  }
+
+  const allowed = EVALUATION_TRANSITIONS[from] || [];
+  if (!allowed.includes(to)) {
+    return {
+      valid: false,
+      status: 409,
+      code: "INVALID_STATE_TRANSITION",
+      message: `Evaluation transition ${from} -> ${to} is not permitted.`,
+      detail: `Allowed transitions from ${from}: ${allowed.join(", ") || "none"}.`,
+    };
+  }
+
+  return { valid: true };
+}
+
+/**
+ * Throw structured error when an evaluation authority transition is illegal.
+ */
+export function assertEvaluationTransition(from, to, ctx = {}) {
+  const result = validateEvaluationTransition(from, to, ctx);
+  if (!result.valid) {
+    const err = new Error(result.message);
+    err.status = result.status || 409;
+    err.code = result.code;
+    err.detail = result.detail;
+    throw err;
+  }
+  return true;
+}
