@@ -10,6 +10,7 @@ import {
   createDiskEvidenceStorage,
   createMemoryEvidenceStorage,
 } from "../adapters/evidenceStorage.js";
+import { createTelemetryCacheAdapter } from "../adapters/cacheAdapter.js";
 import { createReasoningRulesAdapter } from "../adapters/reasoningRules.js";
 import { createReasoningLlmAdapter } from "../adapters/reasoningLlm.js";
 import { createReasoningFaultAdapter } from "../adapters/reasoningFault.js";
@@ -119,6 +120,7 @@ export function createContainer(overrides = {}) {
       ? createDiskEvidenceStorage({ rootDir: storageDir })
       : createMemoryEvidenceStorage());
   assertPortContract("EvidenceStorage", evidenceStorage);
+  const telemetryCache = overrides.telemetryCache || createTelemetryCacheAdapter();
 
   // Wire optional live Prometheus/Loki/Tempo adapters with shared query budget
   const telemetryMode = overrides.telemetryAdapter || process.env.TELEMETRY_ADAPTER || "fixture";
@@ -134,6 +136,7 @@ export function createContainer(overrides = {}) {
   const container = {
     store,
     evidenceStorage,
+    telemetryCache,
     reasoning,
     remediation,
     notification,

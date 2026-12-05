@@ -18,7 +18,62 @@ const TEST_DB_URL =
 const SAMPLE_BUNDLE = Buffer.from(
   JSON.stringify({
     window: { start: "2026-12-03T02:00:00+06:00", end: "2026-12-03T02:05:00+06:00" },
-    metric_series: [{ id: "M-1", name: "http_requests_total", labels: {}, value: 100 }],
+    context: {
+      services: [
+        { id: "gateway-edge", edge_path: true },
+        { id: "payments-api", edge_path: true },
+        { id: "ledger-service", edge_path: true },
+      ],
+    },
+    metric_series: [
+      {
+        id: "M-1",
+        name: "envoy_cluster_upstream_cx_overflow",
+        labels: { service: "payments-api", upstream_cluster: "ledger-service" },
+        window_start: "2026-12-03T02:00:00+06:00",
+        window_end: "2026-12-03T02:05:00+06:00",
+        value: 420,
+      },
+    ],
+    log_lines: [
+      {
+        id: "L-1",
+        timestamp: "2026-12-03T02:02:00+06:00",
+        service: "payments-api",
+        level: "error",
+        message: JSON.stringify({ response_flags: "UO", reporter: "source", upstream_cluster: "ledger-service", msg: "overflow" }),
+        trace_id: "tr-1",
+      },
+    ],
+    trace_spans: [
+      {
+        id: "S-1",
+        trace_id: "tr-1",
+        span_id: "sp-1",
+        parent_span_id: null,
+        service: "payments-api",
+        span_kind: "CLIENT",
+        status_code: "ERROR",
+        attributes: { "http.route": "/v1/payments/charge", "http.response.status_code": 503, "server.address": "ledger-service" },
+      },
+    ],
+    config_revisions: [
+      {
+        id: "CFG-1",
+        repository: "infra/mesh",
+        path: "destinationrules/ledger-service.yaml",
+        object_kind: "DestinationRule",
+        object_name: "ledger-service",
+        field: "trafficPolicy.connectionPool.tcp.maxConnections",
+        previous_value: "200",
+        current_value: "20",
+        commit_sha: "abc1234",
+        author: "ci-bot@kolapata.example",
+        committed_at: "2026-12-03T01:10:00+06:00",
+        message: "cap pool",
+        is_emergency: false,
+      },
+    ],
   }),
   "utf8"
 );

@@ -10,6 +10,8 @@ import { nowUtcIso } from "./serializers/timestamps.js";
 import { createApiError } from "./middleware/errorHandler.js";
 import { assertEvaluationTransition } from "../core/fsm.js";
 import { evaluateEvaluationSafetyChain } from "../core/safetyChain.js";
+import { validateAndNormalizeArtifacts } from "../core/evidence/validate.js";
+import { decodeUploadedArtifacts } from "../adapters/evidenceParser.js";
 
 const AUTHORIZING_ROLES = ["SRE", "Platform Engineer", "Service Owner"];
 
@@ -62,7 +64,7 @@ export function createEvaluationService({
   }
 
   return {
-    async validateEvidence({ files = [] } = {}) {
+    async validateEvidence({ files = [], errataPolicy } = {}) {
       if (!Array.isArray(files) || files.length === 0) {
         throw createApiError(
           422,
@@ -70,99 +72,19 @@ export function createEvaluationService({
           "At least one evidence file is required for validation."
         );
       }
-
-      const results = {};
-      const outFiles = [];
-      let validCount = 0;
-      let warningCount = 0;
-      let invalidCount = 0;
-      let unsupportedCount = 0;
-      const errataPolicy = sloConfig?.errataPolicy || "apply_errata";
-
-      files.forEach((f, idx) => {
-        const fileId = f.id || `file-${idx + 1}`;
-        const name = f.originalName || f.name || `artifact-${idx + 1}`;
-        const ext = (f.extension || "").toLowerCase();
-        const sizeBytes = Number(f.sizeBytes ?? f.buffer?.length ?? 0);
-
-        if (!ext || !SUPPORTED_EXTENSIONS_LIST.includes(ext)) {
-          unsupportedCount += 1;
-          results[fileId] = {
-            fileId,
-            status: "Unsupported",
-            detectedFormat: "unsupported",
-            isValidForSubmit: false,
-            isArchiveOnly: false,
-            warnings: [],
-            errors: [`Unsupported extension "${ext || "none"}".`],
-            keyReport: {},
-            errataReadingUsed: errataPolicy,
-            note: "Unsupported file extension.",
-            localOnly: false,
-          };
-          outFiles.push({ id: fileId, name, extension: ext, sizeBytes, status: "Unsupported" });
-          return;
-        }
-
-        if (sizeBytes <= 0) {
-          invalidCount += 1;
-          results[fileId] = {
-            fileId,
-            status: "Invalid",
-            detectedFormat: ext.slice(1),
-            isValidForSubmit: false,
-            isArchiveOnly: false,
-            warnings: [],
-            errors: ["Empty file (0 bytes)."],
-            keyReport: {},
-            errataReadingUsed: errataPolicy,
-            note: "Empty artifact rejected.",
-            localOnly: false,
-          };
-          outFiles.push({ id: fileId, name, extension: ext, sizeBytes, status: "Invalid" });
-          return;
-        }
-
-        validCount += 1;
-        results[fileId] = {
-          fileId,
-          status: "Ready",
-          detectedFormat: ext === ".yml" ? "yaml" : ext.slice(1),
-          isValidForSubmit: true,
-          isArchiveOnly: ext === ".zip",
-          warnings: [],
-          errors: [],
-          keyReport: {},
-          errataReadingUsed: errataPolicy,
-          note: "Server-side validation passed.",
-          localOnly: false,
-        };
-        outFiles.push({ id: fileId, name, extension: ext, sizeBytes, status: "Ready" });
+      const policy = errataPolicy || sloConfig?.errataPolicy || "apply_errata";
+      const decoded = decodeUploadedArtifacts(files);
+      const report = validateAndNormalizeArtifacts(decoded, {
+        evaluationId: "VAL",
+        errataPolicy: policy,
       });
 
-      const overallState =
-        unsupportedCount > 0 && validCount === 0
-          ? "unsupported"
-          : invalidCount > 0 && validCount === 0
-          ? "invalid"
-          : warningCount > 0
-          ? "warning"
-          : "ready";
-
       return {
-        files: outFiles,
-        results,
-        summary: {
-          total: files.length,
-          validCount,
-          warningCount,
-          invalidCount,
-          unsupportedCount,
-          overallState,
-          localOnly: false,
-          disclaimer: "Server-side structural validation report.",
-        },
-        errataPolicyUsed: errataPolicy,
+        files: report.files,
+        results: report.results,
+        summary: report.summary,
+        errataPolicyUsed: report.errataPolicyUsed,
+        normalizerVersion: report.normalizerVersion,
         isMock: false,
       };
     },

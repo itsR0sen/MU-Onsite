@@ -615,6 +615,7 @@ export const SCHEMAS = {
         },
       },
       errataPolicyUsed: { type: "string", enum: ["apply_errata", "use_original"] },
+      normalizerVersion: { type: "string" },
       isMock: { type: "boolean", const: false },
     },
   },
