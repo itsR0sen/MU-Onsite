@@ -13,7 +13,7 @@ import { evaluateEvaluationSafetyChain } from "../core/safetyChain.js";
 import { evaluateVerificationHold } from "../core/verificationHold.js";
 import { generateEvaluationPirMarkdown } from "../core/learning.js";
 import { validateAndNormalizeArtifacts } from "../core/evidence/validate.js";
-import { decodeUploadedArtifacts } from "../adapters/evidenceParser.js";
+import { decodeUploadedArtifacts, unpackZipBufferSafely } from "../adapters/evidenceParser.js";
 
 const AUTHORIZING_ROLES = ["SRE", "Platform Engineer", "Service Owner"];
 
@@ -101,6 +101,7 @@ export function createEvaluationService({
     } = {}) {
       await assertStoreReachable();
       if (await isKillSwitchActive()) {
+        if (selfTelemetry?.recordSafetyBlock) selfTelemetry.recordSafetyBlock();
         throw createApiError(
           409,
           "KILL_SWITCH_ACTIVE",
@@ -128,6 +129,26 @@ export function createEvaluationService({
             422,
             "VALIDATION_ERROR",
             `Uploaded file "${f.originalName || f.name}" is empty.`
+          );
+        }
+        const rawCheckBuf = Buffer.isBuffer(f.buffer)
+          ? f.buffer
+          : Buffer.from(f.buffer || "", "utf8");
+        if (ext === ".zip") {
+          try {
+            unpackZipBufferSafely(rawCheckBuf);
+          } catch (zipErr) {
+            throw createApiError(
+              422,
+              "VALIDATION_ERROR",
+              zipErr?.message || "Unsafe ZIP archive rejected."
+            );
+          }
+        } else if (rawCheckBuf.includes(0)) {
+          throw createApiError(
+            422,
+            "VALIDATION_ERROR",
+            `Binary content disguised as "${ext}" is not permitted.`
           );
         }
       }
@@ -219,6 +240,10 @@ export function createEvaluationService({
       } catch (err) {
         await evidenceStorage.deleteArtifacts(id).catch(() => {});
         throw err;
+      }
+
+      if (selfTelemetry?.recordEvaluation) {
+        selfTelemetry.recordEvaluation();
       }
 
       if (dispatchMode === "inline" && typeof processOutboxTick === "function") {
@@ -390,6 +415,13 @@ export function createEvaluationService({
           ? await store.getIdempotencyKeyRecord(id, idempotencyKey)
           : null;
       if (existingIdem) {
+        if (existingIdem.step !== undefined && Number(existingIdem.step) !== Number(step)) {
+          throw createApiError(
+            409,
+            "IDEMPOTENCY_KEY_CONFLICT",
+            `Idempotency key "${idempotencyKey}" was already used for step ${existingIdem.step}, cannot reuse for step ${step}.`
+          );
+        }
         await store.appendEvaluationAuditEvent({
           evaluationId: id,
           entityId: id,
@@ -412,6 +444,7 @@ export function createEvaluationService({
 
       // 2. Kill switch Boundary 3: refuse immediately before executing any action/tool
       if (await isKillSwitchActive()) {
+        if (selfTelemetry?.recordSafetyBlock) selfTelemetry.recordSafetyBlock();
         throw createApiError(
           409,
           "KILL_SWITCH_ACTIVE",
@@ -425,6 +458,7 @@ export function createEvaluationService({
 
       const blocked = (bundle.safetyChecks || []).filter((c) => c.status === "blocked");
       if (blocked.length > 0 || !dec.actionable) {
+        if (selfTelemetry?.recordSafetyBlock) selfTelemetry.recordSafetyBlock();
         throw createApiError(
           409,
           "SAFETY_CHAIN_BLOCKED",
@@ -432,6 +466,7 @@ export function createEvaluationService({
         );
       }
       if (dec.approval?.status !== "approved") {
+        if (selfTelemetry?.recordSafetyBlock) selfTelemetry.recordSafetyBlock();
         throw createApiError(
           409,
           "APPROVAL_REQUIRED",

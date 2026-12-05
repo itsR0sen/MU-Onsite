@@ -185,6 +185,16 @@ export function decodeUploadedArtifact(file) {
     }
   }
 
+  if (ext !== ".zip" && rawBuf.includes(0)) {
+    return {
+      id,
+      originalName: name,
+      extension: ext,
+      sizeBytes,
+      parseError: "Binary content disguised as text artifact rejected.",
+    };
+  }
+
   const text = rawBuf.toString("utf8");
   const trimmed = text.trim();
   if (!trimmed) {

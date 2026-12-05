@@ -91,6 +91,7 @@ export function createIncidentService({
   clock,
   toolRegistry,
   queryBudget = null,
+  telemetryCache = null,
   selfTelemetry = null,
   telemetryMode = "fixture",
   sloConfig: initialSloConfig = DEFAULT_SLO_CONFIG,
@@ -158,20 +159,31 @@ export function createIncidentService({
   }
 
   return {
-    // Report live readiness, DB connectivity, LLM circuit state, and collector mode
+    // Report live readiness, DB connectivity, LLM circuit state, outbox failures, and collector mode
     async getReadyz() {
       const dbOk = await store.ping();
       const killSwitch = dbOk ? await isKillSwitchEnabled() : false;
       const collectorState = dbOk ? await store.getPlatformState("collector_outage", { active: false }) : { active: false };
+      const evalOutboxStats =
+        dbOk && typeof store.getEvaluationOutboxStats === "function"
+          ? await store.getEvaluationOutboxStats()
+          : { pendingCount: 0, failedCount: 0, queueAgeMs: 0 };
       const llmCircuit = reasoning?.getCircuitState ? reasoning.getCircuitState() : "CLOSED";
       const mode = !dbOk
         ? "READ-ONLY"
-        : llmCircuit === "OPEN" || reasoning?.name === "fault" || collectorState?.active
+        : llmCircuit === "OPEN" ||
+          reasoning?.name === "fault" ||
+          collectorState?.active ||
+          evalOutboxStats.failedCount > 0
         ? "DEGRADED"
         : "LIVE";
 
       if (selfTelemetry) {
-        selfTelemetry.setGauges({ degraded: mode !== "LIVE" });
+        selfTelemetry.setGauges({
+          pendingOutbox: evalOutboxStats.pendingCount,
+          failedOutbox: evalOutboxStats.failedCount,
+          degraded: mode !== "LIVE",
+        });
       }
 
       return {
@@ -183,6 +195,8 @@ export function createIncidentService({
         llmModel: reasoning?.model || null,
         llmCircuit: `${llmCircuit} (adapter=${reasoning?.name || "rules"}${reasoning?.model ? `, model=${reasoning.model}` : ""})`,
         collector: collectorState?.active ? `DEGRADED (outage ${collectorState.downSeconds || 90}s)` : `otel-collector:${telemetryMode}`,
+        outboxPending: evalOutboxStats.pendingCount,
+        outboxFailed: evalOutboxStats.failedCount,
         killSwitch,
       };
     },
@@ -1127,42 +1141,65 @@ export function createIncidentService({
       return state;
     },
 
-    // Aggregate HA instance status, worker heartbeat, query budget, alerts, and R14 calibration
+    // Aggregate HA instance status, worker heartbeat, outbox stats, cache stats, alerts, and R14 calibration
     async getMetaHealth() {
       const incidents = await store.listIncidents();
       const corrections = await store.listCorrections();
       const alerts = notification ? await notification.getAlerts() : [];
       const outboxStats = await store.getOutboxStats();
+      const evalOutboxStats =
+        typeof store.getEvaluationOutboxStats === "function"
+          ? await store.getEvaluationOutboxStats()
+          : { pendingCount: 0, failedCount: 0, queueAgeMs: 0 };
+      const evalSummaries =
+        typeof store.listEvaluationSummaries === "function"
+          ? await store.listEvaluationSummaries()
+          : [];
+      const combinedPending = Number(outboxStats.pendingCount || 0) + Number(evalOutboxStats.pendingCount || 0);
+      const combinedFailed = Number(evalOutboxStats.failedCount || 0);
+      const combinedAgeMs = Math.max(Number(outboxStats.queueAgeMs || 0), Number(evalOutboxStats.queueAgeMs || 0));
+
       const hb = await store.getPlatformState("worker_heartbeat", null);
       const collectorState = await store.getPlatformState("collector_outage", { active: false });
       const hbAgeSec = hb?.ts ? Math.max(0, Math.round((Date.now() - new Date(hb.ts).getTime()) / 1000)) : 2;
       const calibration = computeCalibrationMetrics(incidents);
       const qbStats = queryBudget ? queryBudget.getStats() : { queriesPerCycle: 6, maxBudget: 20, cacheHitRate: 0.72 };
+      const cacheStats = telemetryCache ? telemetryCache.getStats() : { hits: 0, misses: 0, bypassed: 0, hitRate: 0, entries: 0 };
+      const readyzSnap = await this.getReadyz();
 
       if (selfTelemetry) {
         selfTelemetry.setHeartbeat(hb?.ts);
         selfTelemetry.setGauges({
-          pendingOutbox: outboxStats.pendingCount,
+          pendingOutbox: combinedPending,
+          failedOutbox: combinedFailed,
           budgetUsed: qbStats.queriesPerCycle,
-          degraded: (await this.getReadyz()).mode !== "LIVE",
+          cacheHits: cacheStats.hits,
+          cacheBypassed: cacheStats.bypassed,
+          degraded: readyzSnap.mode !== "LIVE",
         });
       }
 
       return {
         instances: [
-          { id: "api-1", status: "UP", port: 8001, mode: (await this.getReadyz()).mode },
-          { id: "api-2", status: "UP", port: 8002, mode: (await this.getReadyz()).mode },
+          { id: "api-1", status: "UP", port: 8001, mode: readyzSnap.mode },
+          { id: "api-2", status: "UP", port: 8002, mode: readyzSnap.mode },
         ],
         worker: {
-          status: hbAgeSec < 30 ? "UP" : "STALLED",
-          queueAgeMs: outboxStats.queueAgeMs,
-          outboxPending: outboxStats.pendingCount,
+          status: hbAgeSec < 30 && combinedFailed === 0 ? "UP" : "STALLED",
+          queueAgeMs: combinedAgeMs,
+          outboxPending: combinedPending,
+          outboxFailed: combinedFailed,
         },
         deadMansSwitch: {
           healthy: hbAgeSec < 30,
           lastHeartbeatSecondsAgo: hbAgeSec,
         },
         queryBudget: qbStats,
+        telemetryCache: cacheStats,
+        evaluations: {
+          total: evalSummaries.length,
+          completed: evalSummaries.filter((s) => s.evaluation?.status === "completed").length,
+        },
         alerts,
         pipelineFaults: [
           {

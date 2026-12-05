@@ -6,6 +6,7 @@ import { createQueryBudget } from "./queryBudget.js";
 export function createLiveLokiAdapter({
   baseUrl = process.env.LOKI_URL || "http://localhost:3100",
   queryBudget = createQueryBudget(),
+  telemetryCache = null,
   timeoutMs = 4000,
 } = {}) {
   const cleanUrl = String(baseUrl).replace(/\/$/, "");
@@ -14,19 +15,32 @@ export function createLiveLokiAdapter({
     name: "live-loki",
 
     // Query Loki range logs within the configured time window under query budget
-    async queryLogs({ query = '{service_name="payments-api"}', startNs, endNs, limit = 100 } = {}) {
+    async queryLogs({
+      query = '{service_name="payments-api"}',
+      startNs,
+      endNs,
+      limit = 100,
+      bypassCache = false,
+      traceparent = null,
+    } = {}) {
       const nowNs = BigInt(Date.now()) * 1000000n;
       const s = startNs || String(nowNs - 3600n * 1000000000n);
       const e = endNs || String(nowNs);
       const cacheKey = `loki:${query}:${limit}`;
 
-      try {
-        const res = await queryBudget.execute(cacheKey, async () => {
-          const url = `${cleanUrl}/loki/api/v1/query_range?query=${encodeURIComponent(query)}&start=${s}&end=${e}&limit=${limit}`;
-          const r = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
-          if (!r.ok) throw new Error(`Loki HTTP ${r.status}`);
-          return r.json();
-        });
+      const execQuery = async () => {
+        const headers = {};
+        if (traceparent) headers.traceparent = traceparent;
+        const res = await queryBudget.execute(
+          cacheKey,
+          async () => {
+            const url = `${cleanUrl}/loki/api/v1/query_range?query=${encodeURIComponent(query)}&start=${s}&end=${e}&limit=${limit}`;
+            const r = await fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs) });
+            if (!r.ok) throw new Error(`Loki HTTP ${r.status}`);
+            return r.json();
+          },
+          { bypassCache }
+        );
 
         if (!res.ok) {
           return { logs: [], joinGaps: [res.reason], budgetExceeded: true };
@@ -63,6 +77,24 @@ export function createLiveLokiAdapter({
           fromCache: res.fromCache,
           joinGaps: logs.length === 0 ? ["Loki query returned 0 log records in window"] : [],
         };
+      };
+
+      try {
+        if (telemetryCache) {
+          const cachedRes = await telemetryCache.getOrFetch(
+            { queryIdentity: cacheKey, source: "loki", bypassCache: Boolean(bypassCache) },
+            execQuery
+          );
+          if (cachedRes.data?.degraded || cachedRes.data?.budgetExceeded) {
+            return cachedRes.data;
+          }
+          return {
+            ...cachedRes.data,
+            fromCache: Boolean(cachedRes.metadata?.fromCache || cachedRes.data?.fromCache),
+            cacheMetadata: cachedRes.metadata,
+          };
+        }
+        return await execQuery();
       } catch (err) {
         return {
           logs: [],

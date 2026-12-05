@@ -1,6 +1,33 @@
 import crypto from "node:crypto";
 
 const SAFE_REQUEST_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
+const TRACEPARENT_RE = /^00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$/i;
+
+function resolveTraceContext(incomingHeader) {
+  if (typeof incomingHeader === "string") {
+    const m = TRACEPARENT_RE.exec(incomingHeader.trim());
+    if (m && !/^0+$/.test(m[1]) && !/^0+$/.test(m[2])) {
+      const traceId = m[1].toLowerCase();
+      const parentSpanId = m[2].toLowerCase();
+      const spanId = crypto.randomBytes(8).toString("hex");
+      const flags = m[3].toLowerCase();
+      return {
+        traceId,
+        parentSpanId,
+        spanId,
+        traceparent: `00-${traceId}-${spanId}-${flags}`,
+      };
+    }
+  }
+  const traceId = crypto.randomBytes(16).toString("hex");
+  const spanId = crypto.randomBytes(8).toString("hex");
+  return {
+    traceId,
+    parentSpanId: null,
+    spanId,
+    traceparent: `00-${traceId}-${spanId}-01`,
+  };
+}
 
 /**
  * Create a structured JSON logger writing newline-delimited JSON to stdout
@@ -54,11 +81,20 @@ export function createRequestLoggerMiddleware({ logger, instanceId = "api-1" } =
     req.requestId = requestId;
     res.setHeader("X-Request-Id", requestId);
 
+    const traceCtx = resolveTraceContext(req.header("traceparent"));
+    req.traceId = traceCtx.traceId;
+    req.spanId = traceCtx.spanId;
+    req.parentSpanId = traceCtx.parentSpanId;
+    req.traceparent = traceCtx.traceparent;
+    res.setHeader("traceparent", traceCtx.traceparent);
+
     const startedNs = process.hrtime.bigint();
     res.on("finish", () => {
       const durationMs = Number(process.hrtime.bigint() - startedNs) / 1e6;
       activeLogger.info("http_request", {
         requestId,
+        traceId: traceCtx.traceId,
+        spanId: traceCtx.spanId,
         method: req.method,
         path: req.originalUrl || req.url,
         status: res.statusCode,

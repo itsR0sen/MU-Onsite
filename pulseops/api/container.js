@@ -110,7 +110,12 @@ export function createContainer(overrides = {}) {
   const toolRegistry = createToolRegistry(agentConfig);
   const instanceId = overrides.instanceId || process.env.INSTANCE_ID || "api-1";
   const queryBudget = overrides.queryBudget || createQueryBudget({ maxQueriesPerCycle: 20 });
-  const selfTelemetry = overrides.selfTelemetry || createSelfTelemetry({ instanceId });
+  const selfTelemetry =
+    overrides.selfTelemetry ||
+    createSelfTelemetry({
+      instanceId,
+      otlpEndpoint: overrides.otlpEndpoint ?? process.env.OTEL_EXPORTER_OTLP_ENDPOINT ?? "",
+    });
   const logger = overrides.logger || createStructuredLogger({ instanceId, level: overrides.logLevel });
 
   const storageDir = overrides.evidenceStorageDir || process.env.EVIDENCE_STORAGE_DIR;
@@ -122,14 +127,35 @@ export function createContainer(overrides = {}) {
   assertPortContract("EvidenceStorage", evidenceStorage);
   const telemetryCache = overrides.telemetryCache || createTelemetryCacheAdapter();
 
-  // Wire optional live Prometheus/Loki/Tempo adapters with shared query budget
+  // Wire optional live Prometheus/Loki/Tempo adapters with shared query budget + telemetry cache
   const telemetryMode = overrides.telemetryAdapter || process.env.TELEMETRY_ADAPTER || "fixture";
   const liveTelemetry =
     telemetryMode === "live"
       ? {
-          metrics: assertPortContract("MetricsQuery", createLivePrometheusAdapter({ queryBudget })),
-          logs: assertPortContract("LogQuery", createLiveLokiAdapter({ queryBudget })),
-          traces: assertPortContract("TraceQuery", createLiveTempoAdapter({ queryBudget })),
+          metrics: assertPortContract(
+            "MetricsQuery",
+            createLivePrometheusAdapter({
+              baseUrl: overrides.prometheusUrl ?? process.env.PROMETHEUS_URL,
+              queryBudget,
+              telemetryCache,
+            })
+          ),
+          logs: assertPortContract(
+            "LogQuery",
+            createLiveLokiAdapter({
+              baseUrl: overrides.lokiUrl ?? process.env.LOKI_URL,
+              queryBudget,
+              telemetryCache,
+            })
+          ),
+          traces: assertPortContract(
+            "TraceQuery",
+            createLiveTempoAdapter({
+              baseUrl: overrides.tempoUrl ?? process.env.TEMPO_URL,
+              queryBudget,
+              telemetryCache,
+            })
+          ),
         }
       : null;
 

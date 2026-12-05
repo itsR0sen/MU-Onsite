@@ -18,6 +18,7 @@ export async function runOutboxWorkerTick(container, options = {}) {
     evidenceStorage,
     reasoning,
     toolRegistry,
+    selfTelemetry,
     clock,
     sloConfig,
     agentConfig,
@@ -346,13 +347,21 @@ export async function runOutboxWorkerTick(container, options = {}) {
         detail = "Persisted audit timeline and evidence-linked evaluation record.";
       }
 
+      const durationMs = 25 + idx * 10;
       const finishedAt = nowUtcIso(clock);
       await store.updateEvaluationStage(evalId, def.id, {
         status: "done",
         detail,
-        duration_ms: 25 + idx * 10,
+        duration_ms: durationMs,
         finished_at: finishedAt,
       });
+      if (selfTelemetry?.recordStageSpan) {
+        await selfTelemetry.recordStageSpan({
+          stage: def.id,
+          durationMs,
+          attributes: { evaluation_id: evalId, stage_label: def.label },
+        });
+      }
       await store.appendExecutionLog({
         id: `${evalId}-log-${def.id}-done`,
         evaluation_id: evalId,

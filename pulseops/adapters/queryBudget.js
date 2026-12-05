@@ -15,13 +15,15 @@ export function createQueryBudget({ maxQueriesPerCycle = 20, cacheTtlMs = 15000 
     },
 
     // Serve from short-TTL cache if valid, otherwise enforce per-cycle query cap
-    async execute(cacheKey, fetchFn) {
+    async execute(cacheKey, fetchFn, { bypassCache = false } = {}) {
       totalRequests += 1;
       const now = Date.now();
-      const cached = cache.get(cacheKey);
-      if (cached && cached.expiresAt > now) {
-        cacheHits += 1;
-        return { ok: true, fromCache: true, value: cached.value };
+      if (!bypassCache) {
+        const cached = cache.get(cacheKey);
+        if (cached && cached.expiresAt > now) {
+          cacheHits += 1;
+          return { ok: true, fromCache: true, value: cached.value };
+        }
       }
 
       if (queriesInCycle >= maxQueriesPerCycle) {
@@ -34,8 +36,10 @@ export function createQueryBudget({ maxQueriesPerCycle = 20, cacheTtlMs = 15000 
 
       queriesInCycle += 1;
       const value = await fetchFn();
-      cache.set(cacheKey, { expiresAt: now + cacheTtlMs, value });
-      return { ok: true, fromCache: false, value };
+      if (!bypassCache) {
+        cache.set(cacheKey, { expiresAt: now + cacheTtlMs, value });
+      }
+      return { ok: true, fromCache: false, value, bypassedCache: Boolean(bypassCache) };
     },
 
     // Return query budget consumption and cache hit metrics

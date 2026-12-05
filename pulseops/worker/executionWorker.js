@@ -10,7 +10,7 @@ import { evaluateEvaluationSafetyChain } from "../core/safetyChain.js";
  * compensation (`remediation.compensate`) on mid-Saga failure.
  */
 export async function runExecutionWorkerTick(container, options = {}) {
-  const { store, remediation, clock, sloConfig, agentConfig } = container;
+  const { store, remediation, selfTelemetry, clock, sloConfig, agentConfig } = container;
   if (typeof store.claimNextEvaluationJob !== "function") {
     return { processed: false, reason: "unsupported_store" };
   }
@@ -229,6 +229,11 @@ export async function runExecutionWorkerTick(container, options = {}) {
     });
 
     await store.completeEvaluationJob(job.id, completedAt);
+    if (selfTelemetry?.recordActionExecuted && finalStatus === "succeeded") {
+      selfTelemetry.recordActionExecuted();
+    } else if (selfTelemetry?.recordSafetyBlock && finalStatus === "halted") {
+      selfTelemetry.recordSafetyBlock();
+    }
     return {
       processed: true,
       jobId: job.id,

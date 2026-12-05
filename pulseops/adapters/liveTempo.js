@@ -7,6 +7,7 @@ import { createQueryBudget } from "./queryBudget.js";
 export function createLiveTempoAdapter({
   baseUrl = process.env.TEMPO_URL || "http://localhost:3200",
   queryBudget = createQueryBudget(),
+  telemetryCache = null,
   timeoutMs = 4000,
 } = {}) {
   const cleanUrl = String(baseUrl).replace(/\/$/, "");
@@ -90,16 +91,23 @@ export function createLiveTempoAdapter({
     detectTraceFaults,
 
     // Fetch a full trace by traceId and annotate detected trace-pipeline faults
-    async getTrace(traceId) {
+    async getTrace(traceId, { bypassCache = false, traceparent = null } = {}) {
       const cacheKey = `tempo:trace:${traceId}`;
-      try {
-        const res = await queryBudget.execute(cacheKey, async () => {
-          const r = await fetch(`${cleanUrl}/api/traces/${encodeURIComponent(traceId)}`, {
-            signal: AbortSignal.timeout(timeoutMs),
-          });
-          if (!r.ok) throw new Error(`Tempo HTTP ${r.status}`);
-          return r.json();
-        });
+      const execQuery = async () => {
+        const headers = {};
+        if (traceparent) headers.traceparent = traceparent;
+        const res = await queryBudget.execute(
+          cacheKey,
+          async () => {
+            const r = await fetch(`${cleanUrl}/api/traces/${encodeURIComponent(traceId)}`, {
+              headers,
+              signal: AbortSignal.timeout(timeoutMs),
+            });
+            if (!r.ok) throw new Error(`Tempo HTTP ${r.status}`);
+            return r.json();
+          },
+          { bypassCache }
+        );
         if (!res.ok) return { spans: [], faults: { brokenTraceparent: false, splitTailSampler: false }, joinGaps: [res.reason] };
         const spans = unwrapSpanList(res.value);
         const faults = detectTraceFaults(spans);
@@ -107,6 +115,24 @@ export function createLiveTempoAdapter({
         if (faults.brokenTraceparent) joinGaps.push("broken_traceparent: orphan CLIENT span preserved as evidence");
         if (faults.splitTailSampler) joinGaps.push("split_tail_sampler: partial trace detected across split Collector replicas");
         return { spans, faults, joinGaps, fromCache: res.fromCache };
+      };
+
+      try {
+        if (telemetryCache) {
+          const cachedRes = await telemetryCache.getOrFetch(
+            { queryIdentity: cacheKey, source: "tempo", bypassCache: Boolean(bypassCache) },
+            execQuery
+          );
+          if (cachedRes.data?.degraded || cachedRes.data?.budgetExceeded) {
+            return cachedRes.data;
+          }
+          return {
+            ...cachedRes.data,
+            fromCache: Boolean(cachedRes.metadata?.fromCache || cachedRes.data?.fromCache),
+            cacheMetadata: cachedRes.metadata,
+          };
+        }
+        return await execQuery();
       } catch (err) {
         return {
           spans: [],
@@ -118,15 +144,21 @@ export function createLiveTempoAdapter({
     },
 
     // Search Tempo traces matching a TraceQL filter expression
-    async searchTraces({ query = '{status=error}', limit = 20 } = {}) {
+    async searchTraces({ query = '{status=error}', limit = 20, bypassCache = false, traceparent = null } = {}) {
       const cacheKey = `tempo:search:${query}:${limit}`;
       try {
-        const res = await queryBudget.execute(cacheKey, async () => {
-          const url = `${cleanUrl}/api/search?q=${encodeURIComponent(query)}&limit=${limit}`;
-          const r = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
-          if (!r.ok) throw new Error(`Tempo HTTP ${r.status}`);
-          return r.json();
-        });
+        const headers = {};
+        if (traceparent) headers.traceparent = traceparent;
+        const res = await queryBudget.execute(
+          cacheKey,
+          async () => {
+            const url = `${cleanUrl}/api/search?q=${encodeURIComponent(query)}&limit=${limit}`;
+            const r = await fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs) });
+            if (!r.ok) throw new Error(`Tempo HTTP ${r.status}`);
+            return r.json();
+          },
+          { bypassCache }
+        );
         if (!res.ok) return { traces: [], joinGaps: [res.reason] };
         return { traces: res.value?.traces || [], fromCache: res.fromCache, joinGaps: [] };
       } catch (err) {
