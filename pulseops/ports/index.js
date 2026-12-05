@@ -25,6 +25,17 @@ export const PORT_METHODS = Object.freeze({
     "verifyRecovery",
     "closeIncident",
   ],
+  EvaluationCommand: [
+    "createEvaluation",
+    "listEvaluations",
+    "getEvaluation",
+    "getEvaluationProgress",
+    "validateEvidence",
+    "submitApproval",
+    "executeAction",
+    "verifyRecovery",
+    "closeEvaluation",
+  ],
 });
 
 /**

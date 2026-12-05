@@ -1073,7 +1073,7 @@ export function createIncidentService({
           payload: { reason, autonomyLevel: inc.autonomyLevel },
         });
       }
-      return { killSwitch: flag };
+      return { killSwitch: flag, enabled: flag, actor, reason, updatedAt: now };
     },
 
     async getHistory(entityId) {

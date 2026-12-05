@@ -25,5 +25,6 @@
 
 ## 3. Phase Status & Open Issues
 
-- **Phase 0:** Complete (4 merge conflicts resolved, `npm run dev` on `:8080`, PostgreSQL `pulseops` & `pulseops_test` verified, structured request-ID logging wired, 4 test suites green).
-- **Open issues:** Legacy `node api/server.js` process on `:8080` replaced with Sprint 2 dev server during Phase 0 gate verification.
+- **Phase 0:** Complete (`5686727` — 4 merge conflicts resolved, `npm run dev` on `:8080`, PostgreSQL `pulseops` & `pulseops_test` verified, structured request-ID logging wired, 4 test suites green).
+- **Phase 1:** Complete — AJV schemas (`api/contracts/evaluationSchemas.js`), DTO serializers (`api/serializers/evaluationSerializer.js` + `timestamps.js`), middleware (`roleContext.js`, `requestValidation.js`, `errorHandler.js`, `multipartUpload.js`), modular routes/controllers (`evaluationRoutes`, `evidenceRoutes`, `incidentRoutes`, `platformRoutes`), `evaluationService.js` contract lock, and §5 Groups A–E contract suite green (all 6 Node test suites, Python fixture checks, and Vite build verified against live PostgreSQL 16).
+- **Open issues:** Phase 1 `evaluationService.js` holds contract-locked domain state in memory; Phase 2 replaces storage with PostgreSQL migrations/repositories, `evidenceStorage`, and the `FOR UPDATE SKIP LOCKED` outbox worker, and switches `pulseops/ui/src/api/evaluationService.js`.

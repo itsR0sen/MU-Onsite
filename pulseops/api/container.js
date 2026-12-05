@@ -19,6 +19,7 @@ import { createLiveTempoAdapter } from "../adapters/liveTempo.js";
 import { createSelfTelemetry } from "../adapters/selfTelemetry.js";
 import { createToolRegistry } from "../agent/toolRegistry.js";
 import { createIncidentService } from "./incidentService.js";
+import { createEvaluationService } from "./evaluationService.js";
 import { createStructuredLogger } from "./middleware/requestLogger.js";
 import { runWorkerTick } from "../worker/main.js";
 
@@ -145,6 +146,16 @@ export function createContainer(overrides = {}) {
   });
   assertPortContract("IncidentCommand", incidentService);
 
+  const evaluationService =
+    overrides.evaluationService ||
+    createEvaluationService({
+      ...container,
+      dispatchMode: overrides.dispatchMode ?? (process.env.OUTBOX_ASYNC === "true" ? "async" : "inline"),
+      processOutboxTick,
+    });
+  assertPortContract("EvaluationCommand", evaluationService);
+
   container.incidentService = incidentService;
+  container.evaluationService = evaluationService;
   return container;
 }
